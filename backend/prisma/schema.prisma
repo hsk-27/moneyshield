@@ -1,0 +1,215 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AccountType {
+  CHECKING
+  SAVINGS
+  BUSINESS
+  MERCHANT
+  SHELL
+}
+
+enum AccountStatus {
+  ACTIVE
+  FROZEN
+  UNDER_REVIEW
+}
+
+enum TransactionChannel {
+  WIRE
+  ACH
+  CARD
+  INSTANT
+  CRYPTO_BRIDGE
+}
+
+enum TransactionStatus {
+  PENDING
+  APPROVED
+  HELD
+  UNDER_REVIEW
+  BLOCKED
+  CLEARED
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum RecommendedAction {
+  ALLOW
+  REVIEW
+  HOLD
+  BLOCK
+}
+
+enum AlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  ESCALATED
+  RESOLVED
+  DISMISSED
+}
+
+model Account {
+  id                     String        @id @default(cuid())
+  code                   String        @unique
+  holderName             String        @map("holder_name")
+  email                  String        @unique
+  accountType            AccountType   @default(CHECKING) @map("account_type")
+  country                String        @default("US")
+  balance                Decimal       @default(50000) @db.Decimal(18, 2)
+  heldBalance            Decimal       @default(0) @map("held_balance") @db.Decimal(18, 2)
+  currency               String        @default("USD")
+  status                 AccountStatus @default(ACTIVE)
+  isWatchlisted          Boolean       @default(false) @map("is_watchlisted")
+  isHighRiskJurisdiction Boolean       @default(false) @map("is_high_risk_jurisdiction")
+  baselineRisk           Float         @default(10) @map("baseline_risk")
+  knownIps               String[]      @default([]) @map("known_ips")
+  createdAt              DateTime      @default(now()) @map("created_at")
+  updatedAt              DateTime      @updatedAt @map("updated_at")
+
+  outgoingTransactions Transaction[] @relation("OutgoingTransactions")
+  incomingTransactions Transaction[] @relation("IncomingTransactions")
+  alerts               Alert[]
+  auditEvents          AuditEvent[]
+
+  @@index([status])
+  @@index([country])
+  @@index([isWatchlisted])
+  @@map("accounts")
+}
+
+model Transaction {
+  id                 String             @id @default(cuid())
+  reference          String             @unique
+  fromAccountId      String             @map("from_account_id")
+  toAccountId        String             @map("to_account_id")
+  amount             Decimal            @db.Decimal(18, 2)
+  currency           String             @default("USD")
+  channel            TransactionChannel @default(WIRE)
+  status             TransactionStatus  @default(APPROVED)
+  description        String             @default("")
+  ipAddress          String             @default("192.0.2.10") @map("ip_address")
+  ipCountry          String             @default("US") @map("ip_country")
+  isVpnOrProxy       Boolean            @default(false) @map("is_vpn_or_proxy")
+  destinationCountry String             @default("US") @map("destination_country")
+  riskScore          Float              @default(0) @map("risk_score")
+  riskLevel          RiskLevel          @default(LOW) @map("risk_level")
+  recommendedAction  RecommendedAction  @default(ALLOW) @map("recommended_action")
+  riskSummary        String             @default("") @map("risk_summary")
+  riskServiceStatus  String             @default("OK") @map("risk_service_status")
+  isSimulated        Boolean            @default(false) @map("is_simulated")
+  reviewNote         String?            @map("review_note")
+  reviewedBy         String?            @map("reviewed_by")
+  reviewedAt         DateTime?          @map("reviewed_at")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  fromAccount    Account         @relation("OutgoingTransactions", fields: [fromAccountId], references: [id])
+  toAccount      Account         @relation("IncomingTransactions", fields: [toAccountId], references: [id])
+  riskAssessment RiskAssessment?
+  alerts         Alert[]
+  auditEvents    AuditEvent[]
+
+  @@index([fromAccountId, createdAt(sort: Desc)])
+  @@index([toAccountId, createdAt(sort: Desc)])
+  @@index([status])
+  @@index([riskLevel])
+  @@index([riskScore(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@index([ipAddress])
+  @@map("transactions")
+}
+
+model RiskAssessment {
+  id                String            @id @default(cuid())
+  transactionId     String            @unique @map("transaction_id")
+  overallScore      Float             @map("overall_score")
+  riskLevel         RiskLevel         @map("risk_level")
+  recommendedAction RecommendedAction @map("recommended_action")
+  modelVersion      String            @map("model_version")
+  analysisLatencyMs Float             @default(0) @map("analysis_latency_ms")
+  summary           String
+  detectedCycles    Json              @default("[]") @map("detected_cycles")
+  metrics           Json              @default("{}")
+  isDemoEstimate    Boolean           @default(true) @map("is_demo_estimate")
+  createdAt         DateTime          @default(now()) @map("created_at")
+
+  transaction Transaction  @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  factors     RiskFactor[]
+
+  @@map("risk_assessments")
+}
+
+model RiskFactor {
+  id           String    @id @default(cuid())
+  assessmentId String    @map("assessment_id")
+  key          String
+  label        String
+  category     String
+  rawScore     Float     @map("raw_score")
+  weight       Float
+  contribution Float
+  severity     RiskLevel
+  summary      String
+  evidence     Json      @default("{}")
+
+  assessment RiskAssessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  @@index([assessmentId])
+  @@index([key])
+  @@map("risk_factors")
+}
+
+model Alert {
+  id             String      @id @default(cuid())
+  transactionId  String      @map("transaction_id")
+  accountId      String      @map("account_id")
+  severity       RiskLevel
+  status         AlertStatus @default(OPEN)
+  title          String
+  reason         String
+  riskScore      Float       @map("risk_score")
+  resolvedBy     String?     @map("resolved_by")
+  resolutionNote String?     @map("resolution_note")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  account     Account     @relation(fields: [accountId], references: [id])
+
+  @@index([status])
+  @@index([severity])
+  @@index([createdAt(sort: Desc)])
+  @@map("alerts")
+}
+
+model AuditEvent {
+  id            String   @id @default(cuid())
+  transactionId String?  @map("transaction_id")
+  accountId     String?  @map("account_id")
+  eventType     String   @map("event_type")
+  actor         String   @default("SYSTEM")
+  summary       String
+  metadata      Json     @default("{}")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  account     Account?     @relation(fields: [accountId], references: [id], onDelete: SetNull)
+
+  @@index([eventType])
+  @@index([createdAt(sort: Desc)])
+  @@index([transactionId])
+  @@index([accountId])
+  @@map("audit_events")
+}

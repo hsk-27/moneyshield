@@ -1,0 +1,90 @@
+name: moneyshield
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: moneyshield-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-moneyshield}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-moneyshield_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-moneyshield}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - moneyshield_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-moneyshield} -d ${POSTGRES_DB:-moneyshield}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  risk-service:
+    build:
+      context: ./risk-service
+      dockerfile: Dockerfile
+    container_name: moneyshield-risk-service
+    restart: unless-stopped
+    environment:
+      RISK_PORT: 8000
+      RISK_LOG_LEVEL: ${RISK_LOG_LEVEL:-info}
+    ports:
+      - "${RISK_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: moneyshield-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      risk-service:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-moneyshield}:${POSTGRES_PASSWORD:-moneyshield_dev_pass}@postgres:5432/${POSTGRES_DB:-moneyshield}?schema=public
+      RISK_SERVICE_URL: http://risk-service:8000
+      RISK_SERVICE_TIMEOUT_MS: ${RISK_SERVICE_TIMEOUT_MS:-5000}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      RATE_LIMIT_CAPACITY: ${RATE_LIMIT_CAPACITY:-60}
+      RATE_LIMIT_REFILL_PER_SEC: ${RATE_LIMIT_REFILL_PER_SEC:-2}
+      TXN_RATE_LIMIT_CAPACITY: ${TXN_RATE_LIMIT_CAPACITY:-15}
+      TXN_RATE_LIMIT_REFILL_PER_SEC: ${TXN_RATE_LIMIT_REFILL_PER_SEC:-0.5}
+      RISK_HOLD_THRESHOLD: ${RISK_HOLD_THRESHOLD:-70}
+      RISK_ALERT_THRESHOLD: ${RISK_ALERT_THRESHOLD:-50}
+      RISK_BLOCK_THRESHOLD: ${RISK_BLOCK_THRESHOLD:-90}
+    ports:
+      - "${PORT:-4000}:4000"
+    command: sh -c "npx prisma db push --skip-generate && npx tsx prisma/seed.ts --if-empty && node dist/index.js"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:4000/api}
+    container_name: moneyshield-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+
+volumes:
+  moneyshield_pgdata:
