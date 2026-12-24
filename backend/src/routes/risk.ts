@@ -5,7 +5,7 @@ import { CycleScanQuerySchema } from "../validation/schemas";
 
 export const riskRouter = Router();
 
-riskRouter.get("/model", async (_req, res, next) => {
+riskRouter.get("/model", async (_req, res) => {
   try {
     const info = await getRiskModelInfo();
     res.json(info);

@@ -25,7 +25,7 @@ app.use(
         cb(null, true);
         return;
       }
-      cb(null, true);
+      cb(null, false);
     },
     credentials: true,
     exposedHeaders: [
