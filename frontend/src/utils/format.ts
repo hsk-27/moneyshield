@@ -32,56 +32,81 @@ export function formatShortDate(iso: string): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-export const RISK_STYLES: Record<RiskLevel, { bg: string; text: string; border: string; bar: string; hex: string }> = {
+export interface SemanticTone {
+  text: string;
+  bg: string;
+  border: string;
+  bar: string;
+}
+
+export const RISK_TONE: Record<RiskLevel, SemanticTone> = {
   LOW: {
-    bg: "bg-emerald-500/10",
-    text: "text-emerald-400",
-    border: "border-emerald-500/25",
-    bar: "bg-emerald-500",
-    hex: "#10b981",
+    text: "var(--risk-low)",
+    bg: "var(--risk-low-bg)",
+    border: "var(--risk-low-border)",
+    bar: "var(--risk-low-bar)",
   },
   MEDIUM: {
-    bg: "bg-amber-500/10",
-    text: "text-amber-400",
-    border: "border-amber-500/25",
-    bar: "bg-amber-500",
-    hex: "#f59e0b",
+    text: "var(--risk-medium)",
+    bg: "var(--risk-medium-bg)",
+    border: "var(--risk-medium-border)",
+    bar: "var(--risk-medium-bar)",
   },
   HIGH: {
-    bg: "bg-orange-500/10",
-    text: "text-orange-400",
-    border: "border-orange-500/25",
-    bar: "bg-orange-500",
-    hex: "#f97316",
+    text: "var(--risk-high)",
+    bg: "var(--risk-high-bg)",
+    border: "var(--risk-high-border)",
+    bar: "var(--risk-high-bar)",
   },
   CRITICAL: {
-    bg: "bg-rose-500/15",
-    text: "text-rose-400",
-    border: "border-rose-500/35",
-    bar: "bg-rose-500",
-    hex: "#f43f5e",
+    text: "var(--risk-critical)",
+    bg: "var(--risk-critical-bg)",
+    border: "var(--risk-critical-border)",
+    bar: "var(--risk-critical-bar)",
   },
 };
 
-export const TX_STATUS_STYLES: Record<TransactionStatus, string> = {
-  APPROVED: "bg-emerald-500/10 text-emerald-400 border-emerald-500/25",
-  CLEARED: "bg-sky-500/10 text-sky-400 border-sky-500/25",
-  PENDING: "bg-slate-500/10 text-slate-300 border-slate-500/25",
-  UNDER_REVIEW: "bg-amber-500/10 text-amber-400 border-amber-500/25",
-  HELD: "bg-orange-500/15 text-orange-400 border-orange-500/35",
-  BLOCKED: "bg-rose-500/15 text-rose-400 border-rose-500/35",
+export const TX_STATUS_TONE: Record<TransactionStatus, SemanticTone> = {
+  APPROVED: RISK_TONE.LOW,
+  CLEARED: {
+    text: "var(--info)",
+    bg: "var(--info-bg)",
+    border: "var(--info-border)",
+    bar: "var(--info-bar)",
+  },
+  PENDING: {
+    text: "var(--text-secondary)",
+    bg: "var(--bg-surface-sunken)",
+    border: "var(--border-strong)",
+    bar: "var(--text-muted)",
+  },
+  UNDER_REVIEW: RISK_TONE.MEDIUM,
+  HELD: RISK_TONE.HIGH,
+  BLOCKED: RISK_TONE.CRITICAL,
 };
 
-export const ALERT_STATUS_STYLES: Record<AlertStatus, string> = {
-  OPEN: "bg-rose-500/15 text-rose-400 border-rose-500/30",
-  ACKNOWLEDGED: "bg-amber-500/10 text-amber-400 border-amber-500/25",
-  ESCALATED: "bg-orange-500/15 text-orange-400 border-orange-500/35",
-  RESOLVED: "bg-emerald-500/10 text-emerald-400 border-emerald-500/25",
-  DISMISSED: "bg-slate-500/10 text-slate-400 border-slate-500/25",
+export const ALERT_STATUS_TONE: Record<AlertStatus, SemanticTone> = {
+  OPEN: RISK_TONE.CRITICAL,
+  ACKNOWLEDGED: RISK_TONE.MEDIUM,
+  ESCALATED: RISK_TONE.HIGH,
+  RESOLVED: RISK_TONE.LOW,
+  DISMISSED: {
+    text: "var(--text-secondary)",
+    bg: "var(--bg-surface-sunken)",
+    border: "var(--border-strong)",
+    bar: "var(--text-muted)",
+  },
 };
 
-export const ACCOUNT_STATUS_STYLES: Record<AccountStatus, string> = {
-  ACTIVE: "bg-emerald-500/10 text-emerald-400 border-emerald-500/25",
-  UNDER_REVIEW: "bg-amber-500/10 text-amber-400 border-amber-500/25",
-  FROZEN: "bg-rose-500/15 text-rose-400 border-rose-500/35",
+export const ACCOUNT_STATUS_TONE: Record<AccountStatus, SemanticTone> = {
+  ACTIVE: RISK_TONE.LOW,
+  UNDER_REVIEW: RISK_TONE.MEDIUM,
+  FROZEN: RISK_TONE.CRITICAL,
 };
+
+export function formatLabel(value: string): string {
+  return value
+    .replace(/_/g, " ")
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
