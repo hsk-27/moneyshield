@@ -102,7 +102,9 @@ export default function App() {
         />
       ) : null}
 
-      {activePage === "analytics" ? <AnalyticsPage refreshSignal={refreshSignal} /> : null}
+      {activePage === "analytics" ? (
+        <AnalyticsPage refreshSignal={refreshSignal} onInspectTransaction={openTransaction} />
+      ) : null}
 
       {activePage === "mules" ? <MuleDetectionPage refreshSignal={refreshSignal} /> : null}
 
