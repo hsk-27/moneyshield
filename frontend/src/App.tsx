@@ -122,13 +122,13 @@ export default function App() {
         onClose={() => setModalOpen(false)}
         onCreated={(tx) => {
           triggerRefresh();
-          setInspectedTxId(tx.id);
+          openTransaction(tx.id);
         }}
       />
 
       <TransactionDrawer
         transactionId={inspectedTxId}
-        onClose={() => setInspectedTxId(null)}
+        onClose={closeTransaction}
         onUpdated={triggerRefresh}
       />
     </Layout>

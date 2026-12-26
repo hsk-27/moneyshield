@@ -1,7 +1,9 @@
-import { X, Zap } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { AlertCircle, X, Zap } from "lucide-react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { api } from "../api";
+import { useDialogA11y } from "../hooks/useDialogA11y";
 import type { Account, TransactionChannel, TransactionRecord } from "../types";
+import { useToast } from "./Toast";
 
 interface TransactionModalProps {
   open: boolean;
@@ -10,7 +12,31 @@ interface TransactionModalProps {
   onCreated: (tx: TransactionRecord) => void;
 }
 
+interface FieldErrors {
+  fromAccountId?: string;
+  toAccountId?: string;
+  amount?: string;
+  ipAddress?: string;
+  ipCountry?: string;
+  destinationCountry?: string;
+}
+
 export function TransactionModal({ open, accounts, onClose, onCreated }: TransactionModalProps) {
+  const titleId = useId();
+  const descId = useId();
+  const fromId = useId();
+  const toId = useId();
+  const amtId = useId();
+  const chanId = useId();
+  const ipId = useId();
+  const ipCountryId = useId();
+  const destCountryId = useId();
+  const descInputId = useId();
+  const vpnId = useId();
+
+  const dialogRef = useDialogA11y<HTMLDivElement>(open, onClose);
+  const { notify } = useToast();
+
   const defaultFrom = accounts[0]?.code ?? "";
   const defaultTo = accounts[1]?.code ?? "";
 
@@ -24,7 +50,17 @@ export function TransactionModal({ open, accounts, onClose, onCreated }: Transac
   const [destinationCountry, setDestinationCountry] = useState("");
   const [isVpnOrProxy, setIsVpnOrProxy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setError(null);
+      setFieldErrors({});
+      if (!fromAccountId && defaultFrom) setFromAccountId(defaultFrom);
+      if (!toAccountId && defaultTo) setToAccountId(defaultTo);
+    }
+  }, [open, fromAccountId, toAccountId, defaultFrom, defaultTo]);
 
   if (!open) return null;
 
@@ -33,6 +69,7 @@ export function TransactionModal({ open, accounts, onClose, onCreated }: Transac
 
   const applyPreset = (preset: "normal" | "outlier" | "tor" | "offshore") => {
     setError(null);
+    setFieldErrors({});
     if (preset === "normal") {
       setFromAccountId("ACC-1001");
       setToAccountId("ACC-1008");
@@ -76,9 +113,37 @@ export function TransactionModal({ open, accounts, onClose, onCreated }: Transac
     }
   };
 
+  const validate = (): boolean => {
+    const next: FieldErrors = {};
+    if (!activeFrom) next.fromAccountId = "Select a source account.";
+    if (!activeTo) next.toAccountId = "Select a destination account.";
+    if (activeFrom && activeTo && activeFrom === activeTo) {
+      next.toAccountId = "Destination must differ from source account.";
+    }
+    const parsedAmt = Number(amount);
+    if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
+      next.amount = "Enter an amount greater than 0.";
+    } else if (parsedAmt > 10_000_000) {
+      next.amount = "Amount cannot exceed $10,000,000.";
+    }
+    if (ipAddress.trim().length < 7) {
+      next.ipAddress = "Enter a valid IPv4 or IPv6 address.";
+    }
+    if (!/^[A-Za-z]{2}$/.test(ipCountry.trim())) {
+      next.ipCountry = "Use 2-letter ISO code (e.g. US).";
+    }
+    if (destinationCountry.trim() && !/^[A-Za-z]{2}$/.test(destinationCountry.trim())) {
+      next.destinationCountry = "Use 2-letter ISO code or leave blank.";
+    }
+    setFieldErrors(next);
+    return Object.keys(next).length === 0;
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!validate()) return;
+
     setSubmitting(true);
     try {
       const res = await api.createTransaction({
@@ -86,41 +151,77 @@ export function TransactionModal({ open, accounts, onClose, onCreated }: Transac
         toAccountId: activeTo,
         amount: Number(amount),
         channel,
-        description,
-        ipAddress,
-        ipCountry: ipCountry.toUpperCase(),
-        destinationCountry: destinationCountry ? destinationCountry.toUpperCase() : undefined,
+        description: description.trim(),
+        ipAddress: ipAddress.trim(),
+        ipCountry: ipCountry.trim().toUpperCase(),
+        destinationCountry: destinationCountry.trim() ? destinationCountry.trim().toUpperCase() : undefined,
         isVpnOrProxy,
       });
+      notify(
+        "success",
+        `Transaction ${res.transaction.reference} scored ${res.transaction.riskScore.toFixed(1)}`,
+        `Status set to ${res.transaction.status.replace("_", " ")} (${res.transaction.riskLevel}).`
+      );
       onCreated(res.transaction);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create transaction.");
+      const msg = err instanceof Error ? err.message : "Failed to create transaction.";
+      setError(msg);
+      notify("error", "Transaction submission failed", msg);
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="panel w-full max-w-xl shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+    <div
+      className="ms-backdrop-anim fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-3 sm:p-4"
+      style={{ backgroundColor: "var(--bg-backdrop)" }}
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
+        tabIndex={-1}
+        className="ms-surface ms-modal-anim my-auto w-full max-w-xl overflow-hidden"
+        style={{ boxShadow: "var(--shadow-lg)" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className="flex items-start justify-between gap-3 border-b px-5 py-4 sm:px-6"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
           <div>
-            <h2 className="text-base font-semibold text-white">Create & Score Transaction</h2>
-            <p className="text-xs text-slate-400">
-              Processed by Node.js, scored by FastAPI risk engine, stored in PostgreSQL
+            <h2 id={titleId} className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>
+              Create &amp; Score Transaction
+            </h2>
+            <p id={descId} className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
+              Processed by Node.js, scored by FastAPI, persisted to PostgreSQL
             </p>
           </div>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white">
-            <X className="h-4.5 w-4.5" />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-6">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4 p-5 sm:p-6">
           {/* Quick Presets */}
-          <div className="space-y-1.5">
-            <p className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-              <Zap className="h-3 w-3 text-cyan-400" /> Quick Presets
+          <div className="space-y-2">
+            <p
+              className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.04em] uppercase"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <Zap className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+              Test Presets
             </p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {[
@@ -133,7 +234,7 @@ export function TransactionModal({ open, accounts, onClose, onCreated }: Transac
                   key={p.key}
                   type="button"
                   onClick={() => applyPreset(p.key as "normal" | "outlier" | "tor" | "offshore")}
-                  className="rounded-md border border-slate-700/80 bg-slate-900/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-300"
+                  className="ms-btn ms-btn-secondary min-h-[38px] px-2.5 text-xs"
                 >
                   {p.label}
                 </button>
@@ -142,12 +243,16 @@ export function TransactionModal({ open, accounts, onClose, onCreated }: Transac
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="space-y-1 text-xs">
-              <span className="text-slate-400">Source Account</span>
+            <div className="space-y-1.5">
+              <label htmlFor={fromId} className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                Source Account
+              </label>
               <select
+                id={fromId}
                 value={activeFrom}
                 onChange={(e) => setFromAccountId(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+                aria-invalid={Boolean(fieldErrors.fromAccountId)}
+                className="ms-select w-full"
               >
                 {accounts.map((a) => (
                   <option key={a.id} value={a.code}>
@@ -155,14 +260,23 @@ export function TransactionModal({ open, accounts, onClose, onCreated }: Transac
                   </option>
                 ))}
               </select>
-            </label>
+              {fieldErrors.fromAccountId ? (
+                <p className="text-xs font-medium" style={{ color: "var(--risk-critical)" }}>
+                  {fieldErrors.fromAccountId}
+                </p>
+              ) : null}
+            </div>
 
-            <label className="space-y-1 text-xs">
-              <span className="text-slate-400">Destination Account</span>
+            <div className="space-y-1.5">
+              <label htmlFor={toId} className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                Destination Account
+              </label>
               <select
+                id={toId}
                 value={activeTo}
                 onChange={(e) => setToAccountId(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+                aria-invalid={Boolean(fieldErrors.toAccountId)}
+                className="ms-select w-full"
               >
                 {accounts.map((a) => (
                   <option key={a.id} value={a.code}>
@@ -170,112 +284,168 @@ export function TransactionModal({ open, accounts, onClose, onCreated }: Transac
                   </option>
                 ))}
               </select>
-            </label>
+              {fieldErrors.toAccountId ? (
+                <p className="text-xs font-medium" style={{ color: "var(--risk-critical)" }}>
+                  {fieldErrors.toAccountId}
+                </p>
+              ) : null}
+            </div>
 
-            <label className="space-y-1 text-xs">
-              <span className="text-slate-400">Amount (USD)</span>
+            <div className="space-y-1.5">
+              <label htmlFor={amtId} className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                Amount (USD)
+              </label>
               <input
+                id={amtId}
                 type="number"
                 step="0.01"
-                min="1"
+                min="0.01"
                 required
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+                aria-invalid={Boolean(fieldErrors.amount)}
+                className="ms-input font-mono tabular-nums"
               />
-            </label>
+              {fieldErrors.amount ? (
+                <p className="text-xs font-medium" style={{ color: "var(--risk-critical)" }}>
+                  {fieldErrors.amount}
+                </p>
+              ) : null}
+            </div>
 
-            <label className="space-y-1 text-xs">
-              <span className="text-slate-400">Channel</span>
+            <div className="space-y-1.5">
+              <label htmlFor={chanId} className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                Channel
+              </label>
               <select
+                id={chanId}
                 value={channel}
                 onChange={(e) => setChannel(e.target.value as TransactionChannel)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+                className="ms-select w-full"
               >
-                <option value="WIRE">WIRE</option>
+                <option value="WIRE">Wire Transfer</option>
                 <option value="ACH">ACH</option>
-                <option value="CARD">CARD</option>
-                <option value="INSTANT">INSTANT</option>
-                <option value="CRYPTO_BRIDGE">CRYPTO_BRIDGE</option>
+                <option value="CARD">Card</option>
+                <option value="INSTANT">Instant</option>
+                <option value="CRYPTO_BRIDGE">Crypto Bridge</option>
               </select>
-            </label>
+            </div>
 
-            <label className="space-y-1 text-xs">
-              <span className="text-slate-400">Origin IP Address</span>
+            <div className="space-y-1.5">
+              <label htmlFor={ipId} className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                Origin IP Address
+              </label>
               <input
+                id={ipId}
                 type="text"
                 required
                 value={ipAddress}
                 onChange={(e) => setIpAddress(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+                aria-invalid={Boolean(fieldErrors.ipAddress)}
+                className="ms-input font-mono"
               />
-            </label>
+              {fieldErrors.ipAddress ? (
+                <p className="text-xs font-medium" style={{ color: "var(--risk-critical)" }}>
+                  {fieldErrors.ipAddress}
+                </p>
+              ) : null}
+            </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-1 text-xs">
-                <span className="text-slate-400">IP Country</span>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label htmlFor={ipCountryId} className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                  IP Country
+                </label>
                 <input
+                  id={ipCountryId}
                   type="text"
                   maxLength={2}
                   required
                   value={ipCountry}
                   onChange={(e) => setIpCountry(e.target.value.toUpperCase())}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm uppercase text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  aria-invalid={Boolean(fieldErrors.ipCountry)}
+                  className="ms-input font-mono uppercase"
                 />
-              </label>
-              <label className="space-y-1 text-xs">
-                <span className="text-slate-400">Dest Country</span>
+                {fieldErrors.ipCountry ? (
+                  <p className="text-[11px] font-medium" style={{ color: "var(--risk-critical)" }}>
+                    {fieldErrors.ipCountry}
+                  </p>
+                ) : null}
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor={destCountryId} className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                  Dest Country
+                </label>
                 <input
+                  id={destCountryId}
                   type="text"
                   maxLength={2}
                   placeholder="Auto"
                   value={destinationCountry}
                   onChange={(e) => setDestinationCountry(e.target.value.toUpperCase())}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm uppercase text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  aria-invalid={Boolean(fieldErrors.destinationCountry)}
+                  className="ms-input font-mono uppercase"
                 />
-              </label>
+                {fieldErrors.destinationCountry ? (
+                  <p className="text-[11px] font-medium" style={{ color: "var(--risk-critical)" }}>
+                    {fieldErrors.destinationCountry}
+                  </p>
+                ) : null}
+              </div>
             </div>
           </div>
 
-          <label className="block space-y-1 text-xs">
-            <span className="text-slate-400">Description</span>
+          <div className="space-y-1.5">
+            <label htmlFor={descInputId} className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+              Description
+            </label>
             <input
+              id={descInputId}
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none"
+              className="ms-input"
             />
-          </label>
+          </div>
 
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2.5 text-xs text-slate-300">
+          <label
+            htmlFor={vpnId}
+            className="ms-surface-sunken flex min-h-[44px] cursor-pointer items-center gap-3 px-3.5 py-2.5 text-[13px]"
+            style={{ color: "var(--text-secondary)" }}
+          >
             <input
+              id={vpnId}
               type="checkbox"
               checked={isVpnOrProxy}
               onChange={(e) => setIsVpnOrProxy(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-600 bg-slate-800 text-cyan-500"
+              className="h-4 w-4 rounded accent-[var(--accent)]"
             />
-            Flag origin IP as VPN / Proxy / TOR exit node
+            <span>Flag origin IP as VPN / Proxy / TOR exit node</span>
           </label>
 
           {error ? (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-              {error}
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border px-3.5 py-2.5 text-[13px]"
+              style={{
+                backgroundColor: "var(--risk-critical-bg)",
+                borderColor: "var(--risk-critical-border)",
+                color: "var(--risk-critical)",
+              }}
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{error}</span>
             </div>
           ) : null}
 
-          <div className="flex items-center justify-end gap-2.5 border-t border-slate-800 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
-            >
+          <div
+            className="flex flex-wrap items-center justify-end gap-2 border-t pt-4"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <button type="button" onClick={onClose} className="ms-btn ms-btn-secondary min-h-[40px]">
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-400 disabled:opacity-60"
-            >
+            <button type="submit" disabled={submitting} className="ms-btn ms-btn-primary min-h-[40px]">
               {submitting ? "Scoring..." : "Submit Transaction"}
             </button>
           </div>
