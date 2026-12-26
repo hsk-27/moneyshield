@@ -113,10 +113,7 @@ export default function App() {
       ) : null}
 
       {activePage === "audit" ? (
-        <AuditPage
-          refreshSignal={refreshSignal}
-          onInspectTransaction={(id) => setInspectedTxId(id)}
-        />
+        <AuditPage refreshSignal={refreshSignal} onInspectTransaction={openTransaction} />
       ) : null}
 
       <TransactionModal
