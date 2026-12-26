@@ -12,4 +12,4 @@ COPY app ./app
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${RISK_PORT:-8000} --log-level ${RISK_LOG_LEVEL:-info}"]

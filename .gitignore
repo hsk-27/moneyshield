@@ -3,28 +3,37 @@ node_modules/
 .venv/
 venv/
 
-# Build outputs
+# Build & TypeScript outputs
 dist/
 build/
 *.tsbuildinfo
 
-# Environment & local secrets
+# Environment files & local secrets
 .env
 .env.*
 !.env.example
 
 # Python caches & artifacts
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 *.egg-info/
 
-# Logs & OS/editor files
+# Coverage & test artifacts
+coverage/
+
+# Logs
 *.log
 npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# OS & editor files
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
-coverage/
+*.swp
+*.swo

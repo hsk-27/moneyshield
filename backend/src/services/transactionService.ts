@@ -416,19 +416,13 @@ export async function reviewTransaction(
       });
     }
 
-    const record = await tx.transaction.update({
+    await tx.transaction.update({
       where: { id: existing.id },
       data: {
         status: newStatus,
         reviewNote,
         reviewedBy,
         reviewedAt: new Date(),
-      },
-      include: {
-        fromAccount: true,
-        toAccount: true,
-        riskAssessment: { include: { factors: true } },
-        alerts: true,
       },
     });
 
@@ -458,7 +452,20 @@ export async function reviewTransaction(
       },
     });
 
-    return record;
+    return tx.transaction.findUniqueOrThrow({
+      where: { id: existing.id },
+      include: {
+        fromAccount: true,
+        toAccount: true,
+        riskAssessment: {
+          include: {
+            factors: { orderBy: { contribution: "desc" } },
+          },
+        },
+        alerts: { orderBy: { createdAt: "desc" } },
+        auditEvents: { orderBy: { createdAt: "desc" } },
+      },
+    });
   });
 
   return updated;
