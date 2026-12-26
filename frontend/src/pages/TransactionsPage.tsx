@@ -1,9 +1,13 @@
-import { Download, Filter, RefreshCw, Search } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Download, RotateCcw, Search, SlidersHorizontal } from "lucide-react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { api } from "../api";
 import { RiskBadge, StatusBadge } from "../components/RiskBadge";
+import { RiskRuler } from "../components/RiskRuler";
+import { TableRowsSkeleton } from "../components/Skeleton";
+import { useToast } from "../components/Toast";
+import { EmptyState, ErrorBanner, PageHeader } from "../components/ui";
 import type { TransactionRecord } from "../types";
-import { formatCurrencyExact, formatDateTime } from "../utils/format";
+import { csvCell, formatCurrencyExact, formatDateTime, formatLabel } from "../utils/format";
 
 interface TransactionsPageProps {
   refreshSignal: number;
@@ -11,9 +15,17 @@ interface TransactionsPageProps {
 }
 
 export function TransactionsPage({ refreshSignal, onInspectTransaction }: TransactionsPageProps) {
+  const searchId = useId();
+  const statusId = useId();
+  const riskId = useId();
+  const channelId = useId();
+  const sortId = useId();
+  const { notify } = useToast();
+
   const [items, setItems] = useState<TransactionRecord[]>([]);
   const [pagination, setPagination] = useState({ page: 1, pageSize: 15, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
@@ -23,8 +35,11 @@ export function TransactionsPage({ refreshSignal, onInspectTransaction }: Transa
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
   const [page, setPage] = useState(1);
 
+  const hasFilters = Boolean(search || status || riskLevel || channel || sortBy !== "createdAt" || sortDir !== "desc");
+
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await api.getTransactions({
         search: search || undefined,
@@ -38,6 +53,8 @@ export function TransactionsPage({ refreshSignal, onInspectTransaction }: Transa
       });
       setItems(res.items);
       setPagination(res.pagination);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load transactions.");
     } finally {
       setLoading(false);
     }
@@ -47,233 +64,363 @@ export function TransactionsPage({ refreshSignal, onInspectTransaction }: Transa
     void load();
   }, [load, refreshSignal]);
 
+  const clearFilters = () => {
+    setSearch("");
+    setStatus("");
+    setRiskLevel("");
+    setChannel("");
+    setSortBy("createdAt");
+    setSortDir("desc");
+    setPage(1);
+  };
+
   const exportCsv = () => {
-    const header = ["Reference", "From", "To", "Amount", "Channel", "Status", "RiskScore", "RiskLevel", "IP", "DestCountry", "CreatedAt"];
+    const header = [
+      "Reference",
+      "From",
+      "To",
+      "Amount",
+      "Channel",
+      "Status",
+      "RiskScore",
+      "RiskLevel",
+      "IP",
+      "DestCountry",
+      "CreatedAt",
+    ];
     const rows = items.map((t) => [
-      t.reference,
-      t.fromAccount.code,
-      t.toAccount.code,
-      t.amount.toFixed(2),
-      t.channel,
-      t.status,
-      t.riskScore.toFixed(1),
-      t.riskLevel,
-      t.ipAddress,
-      t.destinationCountry,
-      t.createdAt,
+      csvCell(t.reference),
+      csvCell(t.fromAccount.code),
+      csvCell(t.toAccount.code),
+      csvCell(t.amount.toFixed(2)),
+      csvCell(t.channel),
+      csvCell(t.status),
+      csvCell(t.riskScore.toFixed(1)),
+      csvCell(t.riskLevel),
+      csvCell(t.ipAddress),
+      csvCell(t.destinationCountry),
+      csvCell(t.createdAt),
     ]);
-    const csv = [header, ...rows].map((r) => r.join(",")).join("\n");
+    const csv = [header.map(csvCell).join(","), ...rows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "moneyshield-transactions.csv";
+    a.download = `moneyshield-transactions-page-${pagination.page}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+    notify("success", "Exported CSV", `${items.length} row(s) from page ${pagination.page}.`);
   };
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight text-white">Transaction Ledger</h2>
-          <p className="mt-1 text-sm text-slate-400">
-            Click any transaction row to inspect explainable risk factors, cycle paths, and hold controls
-          </p>
-        </div>
-        <div className="flex gap-2">
+      <PageHeader
+        title="Transaction Ledger"
+        description="Search, filter, and inspect persisted PostgreSQL transfers with explainable risk scores and hold actions."
+        actions={
           <button
-            onClick={() => void load()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
-          </button>
-          <button
+            type="button"
             onClick={exportCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            disabled={items.length === 0}
+            className="ms-btn ms-btn-secondary min-h-[40px]"
           >
-            <Download className="h-3.5 w-3.5" /> Export CSV
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            Export Page CSV
           </button>
-        </div>
-      </div>
+        }
+      />
 
-      {/* Filters */}
-      <div className="panel flex flex-wrap items-center gap-3 p-4">
-        <div className="relative min-w-[220px] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+
+      {/* Filter Bar */}
+      <div className="ms-surface flex flex-col gap-3 p-4 lg:flex-row lg:items-center">
+        <div className="relative flex-1">
+          <label htmlFor={searchId} className="sr-only">
+            Search transactions
+          </label>
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
+            style={{ color: "var(--text-muted)" }}
+            aria-hidden="true"
+          />
           <input
-            type="text"
+            id={searchId}
+            type="search"
             value={search}
             onChange={(e) => {
               setPage(1);
               setSearch(e.target.value);
             }}
             placeholder="Search reference, account, IP, country..."
-            className="w-full rounded-lg border border-slate-700 bg-slate-900 py-2 pl-9 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+            className="ms-input pl-9"
           />
         </div>
 
-        <Filter className="hidden h-4 w-4 text-slate-500 sm:block" />
+        <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center">
+          <div>
+            <label htmlFor={statusId} className="sr-only">
+              Filter by status
+            </label>
+            <select
+              id={statusId}
+              value={status}
+              onChange={(e) => {
+                setPage(1);
+                setStatus(e.target.value);
+              }}
+              className="ms-select w-full sm:w-auto"
+            >
+              <option value="">All Statuses</option>
+              <option value="APPROVED">Approved</option>
+              <option value="CLEARED">Cleared</option>
+              <option value="UNDER_REVIEW">Under Review</option>
+              <option value="HELD">Held</option>
+              <option value="BLOCKED">Blocked</option>
+            </select>
+          </div>
 
-        <select
-          value={status}
-          onChange={(e) => {
-            setPage(1);
-            setStatus(e.target.value);
-          }}
-          className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
-        >
-          <option value="">All Statuses</option>
-          <option value="APPROVED">Approved</option>
-          <option value="CLEARED">Cleared</option>
-          <option value="UNDER_REVIEW">Under Review</option>
-          <option value="HELD">Held</option>
-          <option value="BLOCKED">Blocked</option>
-        </select>
+          <div>
+            <label htmlFor={riskId} className="sr-only">
+              Filter by risk tier
+            </label>
+            <select
+              id={riskId}
+              value={riskLevel}
+              onChange={(e) => {
+                setPage(1);
+                setRiskLevel(e.target.value);
+              }}
+              className="ms-select w-full sm:w-auto"
+            >
+              <option value="">All Risk Tiers</option>
+              <option value="CRITICAL">Critical</option>
+              <option value="HIGH">High</option>
+              <option value="MEDIUM">Medium</option>
+              <option value="LOW">Low</option>
+            </select>
+          </div>
 
-        <select
-          value={riskLevel}
-          onChange={(e) => {
-            setPage(1);
-            setRiskLevel(e.target.value);
-          }}
-          className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
-        >
-          <option value="">All Risk Tiers</option>
-          <option value="CRITICAL">Critical</option>
-          <option value="HIGH">High</option>
-          <option value="MEDIUM">Medium</option>
-          <option value="LOW">Low</option>
-        </select>
+          <div>
+            <label htmlFor={channelId} className="sr-only">
+              Filter by channel
+            </label>
+            <select
+              id={channelId}
+              value={channel}
+              onChange={(e) => {
+                setPage(1);
+                setChannel(e.target.value);
+              }}
+              className="ms-select w-full sm:w-auto"
+            >
+              <option value="">All Channels</option>
+              <option value="WIRE">Wire</option>
+              <option value="ACH">ACH</option>
+              <option value="CARD">Card</option>
+              <option value="INSTANT">Instant</option>
+              <option value="CRYPTO_BRIDGE">Crypto Bridge</option>
+            </select>
+          </div>
 
-        <select
-          value={channel}
-          onChange={(e) => {
-            setPage(1);
-            setChannel(e.target.value);
-          }}
-          className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
-        >
-          <option value="">All Channels</option>
-          <option value="WIRE">Wire</option>
-          <option value="ACH">ACH</option>
-          <option value="CARD">Card</option>
-          <option value="INSTANT">Instant</option>
-          <option value="CRYPTO_BRIDGE">Crypto Bridge</option>
-        </select>
+          <div>
+            <label htmlFor={sortId} className="sr-only">
+              Sort transactions
+            </label>
+            <select
+              id={sortId}
+              value={`${sortBy}:${sortDir}`}
+              onChange={(e) => {
+                const [sb, sd] = e.target.value.split(":");
+                setSortBy(sb as "createdAt" | "amount" | "riskScore");
+                setSortDir(sd as "asc" | "desc");
+              }}
+              className="ms-select w-full sm:w-auto"
+            >
+              <option value="createdAt:desc">Newest First</option>
+              <option value="riskScore:desc">Highest Risk</option>
+              <option value="amount:desc">Largest Amount</option>
+              <option value="amount:asc">Smallest Amount</option>
+            </select>
+          </div>
 
-        <select
-          value={`${sortBy}:${sortDir}`}
-          onChange={(e) => {
-            const [sb, sd] = e.target.value.split(":");
-            setSortBy(sb as "createdAt" | "amount" | "riskScore");
-            setSortDir(sd as "asc" | "desc");
-          }}
-          className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
-        >
-          <option value="createdAt:desc">Newest First</option>
-          <option value="riskScore:desc">Highest Risk</option>
-          <option value="amount:desc">Largest Amount</option>
-          <option value="amount:asc">Smallest Amount</option>
-        </select>
+          {hasFilters ? (
+            <button type="button" onClick={clearFilters} className="ms-btn ms-btn-ghost min-h-[40px] col-span-2 sm:col-span-1">
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Reset
+            </button>
+          ) : null}
+        </div>
       </div>
 
-      {/* Table */}
-      <div className="panel overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 bg-slate-900/60 text-[11px] uppercase tracking-wider text-slate-400">
-              <tr>
-                <th className="px-4 py-3">Reference</th>
-                <th className="px-4 py-3">From → To</th>
-                <th className="px-4 py-3">Channel</th>
-                <th className="px-4 py-3">Origin IP</th>
-                <th className="px-4 py-3 text-right">Amount</th>
-                <th className="px-4 py-3">Risk Score</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Timestamp</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {loading ? (
-                <tr>
-                  <td colSpan={8} className="py-10 text-center text-slate-400">
-                    Loading transactions...
-                  </td>
-                </tr>
-              ) : items.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-10 text-center text-slate-500">
-                    No transactions match current filters.
-                  </td>
-                </tr>
-              ) : (
-                items.map((tx) => (
-                  <tr
-                    key={tx.id}
-                    onClick={() => onInspectTransaction(tx.id)}
-                    className="cursor-pointer transition-colors hover:bg-slate-800/45"
-                  >
-                    <td className="px-4 py-3">
-                      <span className="font-mono font-medium text-cyan-300">{tx.reference}</span>
-                      {tx.isSimulated ? (
-                        <span className="ml-1.5 rounded bg-violet-500/15 px-1 py-0.5 text-[9px] text-violet-300">
-                          SIM
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className="px-4 py-3">
-                      <p className="text-slate-200">
-                        <span className="font-mono text-[11px]">{tx.fromAccount.code}</span>
-                        <span className="mx-1.5 text-slate-500">→</span>
-                        <span className="font-mono text-[11px]">{tx.toAccount.code}</span>
-                      </p>
-                      <p className="max-w-[260px] truncate text-[11px] text-slate-500">
-                        {tx.fromAccount.holderName} → {tx.toAccount.holderName}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3 text-slate-300">{tx.channel}</td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-slate-400">
-                      {tx.ipAddress} ({tx.ipCountry})
-                      {tx.isVpnOrProxy ? (
-                        <span className="ml-1 text-[10px] font-semibold text-rose-400">VPN</span>
-                      ) : null}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono font-medium text-slate-100 tabular-nums">
-                      {formatCurrencyExact(tx.amount)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <RiskBadge level={tx.riskLevel} score={tx.riskScore} />
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge status={tx.status} />
-                    </td>
-                    <td className="px-4 py-3 text-slate-400">{formatDateTime(tx.createdAt)}</td>
+      {/* Ledger Surface */}
+      <div className="ms-surface overflow-hidden">
+        {!loading && items.length === 0 ? (
+          <EmptyState
+            icon={SlidersHorizontal}
+            title="No matching transactions"
+            description="Adjust search terms or clear active filters to view ledger records."
+            action={
+              hasFilters ? (
+                <button type="button" onClick={clearFilters} className="ms-btn ms-btn-secondary">
+                  Clear Filters
+                </button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="ms-table [&>thead>tr>th]:px-2.5 [&>tbody>tr>td]:px-2.5">
+                <thead>
+                  <tr>
+                    <th scope="col">Reference</th>
+                    <th scope="col">Counterparties</th>
+                    <th scope="col">Channel</th>
+                    <th scope="col">Origin IP</th>
+                    <th scope="col" className="text-right">Amount</th>
+                    <th scope="col">Risk</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Timestamp</th>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody>
+                  {loading ? (
+                    <TableRowsSkeleton rows={8} cols={8} />
+                  ) : (
+                    items.map((tx) => (
+                      <tr key={tx.id} className="ms-table-row-interactive">
+                        <td>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onInspectTransaction(tx.id)}
+                              className="font-mono text-xs font-semibold underline-offset-2 hover:underline"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              {tx.reference}
+                            </button>
+                            {tx.isSimulated ? (
+                              <span
+                                className="rounded border px-1 py-0.5 text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: "var(--info-bg)",
+                                  borderColor: "var(--info-border)",
+                                  color: "var(--info)",
+                                }}
+                              >
+                                SIM
+                              </span>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td>
+                          <p className="font-mono text-xs whitespace-nowrap" style={{ color: "var(--text-primary)" }}>
+                            {tx.fromAccount.code} <span style={{ color: "var(--text-muted)" }}>→</span> {tx.toAccount.code}
+                          </p>
+                          <p className="max-w-[145px] truncate text-[11px]" style={{ color: "var(--text-muted)" }}>
+                            {tx.fromAccount.holderName} → {tx.toAccount.holderName}
+                          </p>
+                        </td>
+                        <td className="text-xs">{formatLabel(tx.channel)}</td>
+                        <td className="font-mono text-xs whitespace-nowrap">
+                          <span>{tx.ipAddress}</span>
+                          <span className="ml-1" style={{ color: "var(--text-muted)" }}>
+                            ({tx.ipCountry})
+                          </span>
+                          {tx.isVpnOrProxy ? (
+                            <span className="ml-1.5 text-[10px] font-semibold" style={{ color: "var(--risk-critical)" }}>
+                              VPN
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="text-right font-mono font-semibold tabular-nums whitespace-nowrap" style={{ color: "var(--text-primary)" }}>
+                          {formatCurrencyExact(tx.amount)}
+                        </td>
+                        <td>
+                          <RiskRuler score={tx.riskScore} level={tx.riskLevel} compact />
+                        </td>
+                        <td>
+                          <StatusBadge status={tx.status} />
+                        </td>
+                        <td className="text-xs whitespace-nowrap" style={{ color: "var(--text-muted)" }}>
+                          {formatDateTime(tx.createdAt)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card List */}
+            <div className="divide-y md:hidden" style={{ borderColor: "var(--border-hairline)" }}>
+              {loading
+                ? Array.from({ length: 5 }).map((_, i) => (
+                    <div key={i} className="space-y-2 p-4">
+                      <div className="ms-skeleton h-4 w-32" />
+                      <div className="ms-skeleton h-4 w-48" />
+                      <div className="ms-skeleton h-6 w-40" />
+                    </div>
+                  ))
+                : items.map((tx) => (
+                    <button
+                      key={tx.id}
+                      type="button"
+                      onClick={() => onInspectTransaction(tx.id)}
+                      className="flex w-full flex-col gap-2 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-semibold" style={{ color: "var(--accent)" }}>
+                          {tx.reference}
+                          {tx.isSimulated ? " · SIM" : ""}
+                        </span>
+                        <span className="font-mono text-sm font-semibold tabular-nums" style={{ color: "var(--text-primary)" }}>
+                          {formatCurrencyExact(tx.amount)}
+                        </span>
+                      </div>
+                      <p className="font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
+                        {tx.fromAccount.code} → {tx.toAccount.code} · {formatLabel(tx.channel)}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <RiskBadge level={tx.riskLevel} score={tx.riskScore} />
+                          <StatusBadge status={tx.status} />
+                        </div>
+                        <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                          {formatDateTime(tx.createdAt)}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+            </div>
+          </>
+        )}
 
         {/* Pagination */}
-        <div className="flex items-center justify-between border-t border-slate-800 px-4 py-3 text-xs text-slate-400">
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs"
+          style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+        >
           <span>
-            Showing page <strong className="text-slate-200">{pagination.page}</strong> of{" "}
-            <strong className="text-slate-200">{pagination.totalPages}</strong> ({pagination.total} total)
+            Page <strong className="font-mono" style={{ color: "var(--text-primary)" }}>{pagination.page}</strong> of{" "}
+            <strong className="font-mono" style={{ color: "var(--text-primary)" }}>{pagination.totalPages}</strong>{" "}
+            <span style={{ color: "var(--text-muted)" }}>({pagination.total} records)</span>
           </span>
           <div className="flex gap-2">
             <button
-              disabled={page <= 1}
+              type="button"
+              disabled={page <= 1 || loading}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="rounded-md border border-slate-700 px-3 py-1 hover:bg-slate-800 disabled:opacity-40"
+              className="ms-btn ms-btn-secondary min-h-[38px] px-3.5"
             >
-              Prev
+              Previous
             </button>
             <button
-              disabled={page >= pagination.totalPages}
+              type="button"
+              disabled={page >= pagination.totalPages || loading}
               onClick={() => setPage((p) => p + 1)}
-              className="rounded-md border border-slate-700 px-3 py-1 hover:bg-slate-800 disabled:opacity-40"
+              className="ms-btn ms-btn-secondary min-h-[38px] px-3.5"
             >
               Next
             </button>

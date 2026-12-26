@@ -32,6 +32,13 @@ export function formatShortDate(iso: string): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+export function csvCell(value: string | number | boolean | null | undefined): string {
+  const raw = value === null || value === undefined ? "" : String(value);
+  // Mitigate CSV formula injection in spreadsheet tools
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 export interface SemanticTone {
   text: string;
   bg: string;
