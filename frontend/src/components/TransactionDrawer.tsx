@@ -1,9 +1,24 @@
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock, GitBranch, ShieldCheck, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Clock,
+  Copy,
+  GitBranch,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { api } from "../api";
+import { useDialogA11y } from "../hooks/useDialogA11y";
 import type { TransactionRecord } from "../types";
-import { formatCurrencyExact, formatDateTime, RISK_STYLES } from "../utils/format";
+import { formatCurrencyExact, formatDateTime, formatLabel, RISK_TONE } from "../utils/format";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { RiskBadge, StatusBadge } from "./RiskBadge";
+import { RiskRuler } from "./RiskRuler";
+import { SkeletonLine } from "./Skeleton";
+import { useToast } from "./Toast";
+import { ErrorBanner } from "./ui";
 
 interface TransactionDrawerProps {
   transactionId: string | null;
@@ -11,48 +26,78 @@ interface TransactionDrawerProps {
   onUpdated: () => void;
 }
 
+type ReviewAction = "APPROVED" | "HELD" | "UNDER_REVIEW" | "BLOCKED" | "CLEARED";
+
 export function TransactionDrawer({ transactionId, onClose, onUpdated }: TransactionDrawerProps) {
+  const titleId = useId();
+  const reviewerId = useId();
+  const noteId = useId();
+  const drawerRef = useDialogA11y<HTMLDivElement>(Boolean(transactionId), onClose);
+  const { notify } = useToast();
+
   const [tx, setTx] = useState<TransactionRecord | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [reviewNote, setReviewNote] = useState("");
   const [reviewedBy, setReviewedBy] = useState("COMPLIANCE_ANALYST");
-  const [submitting, setSubmitting] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState<ReviewAction | null>(null);
+  const [confirmBlock, setConfirmBlock] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const loadTransaction = async (id: string) => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await api.getTransaction(id);
+      setTx(res.transaction);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Failed to load transaction details.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!transactionId) {
       setTx(null);
+      setLoadError(null);
+      setConfirmBlock(false);
       return;
     }
-    setLoading(true);
-    setMessage(null);
-    api
-      .getTransaction(transactionId)
-      .then((res) => setTx(res.transaction))
-      .catch((err) => setMessage(err instanceof Error ? err.message : "Failed to load transaction"))
-      .finally(() => setLoading(false));
+    void loadTransaction(transactionId);
   }, [transactionId]);
 
   if (!transactionId) return null;
 
-  const submitReview = async (status: "APPROVED" | "HELD" | "UNDER_REVIEW" | "BLOCKED" | "CLEARED") => {
+  const submitReview = async (status: ReviewAction) => {
     if (!tx) return;
-    setSubmitting(true);
-    setMessage(null);
+    setSubmitting(status);
     try {
       const res = await api.reviewTransaction(tx.id, {
         status,
         reviewNote: reviewNote.trim() || `Manual analyst action: set status to ${status}.`,
-        reviewedBy: reviewedBy.trim() || "ANALYST",
+        reviewedBy: reviewedBy.trim() || "COMPLIANCE_ANALYST",
       });
       setTx(res.transaction);
       setReviewNote("");
-      setMessage(`Updated transaction ${tx.reference} to ${status}.`);
+      setConfirmBlock(false);
+      notify("success", `Transaction ${tx.reference} updated`, `Status changed to ${formatLabel(status)}.`);
       onUpdated();
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : "Review update failed.");
+      notify("error", "Review update failed", err instanceof Error ? err.message : "Please try again.");
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
+    }
+  };
+
+  const copyReference = async () => {
+    if (!tx) return;
+    try {
+      await navigator.clipboard.writeText(tx.reference);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      notify("error", "Could not copy reference");
     }
   };
 
@@ -61,265 +106,456 @@ export function TransactionDrawer({ transactionId, onClose, onUpdated }: Transac
   const cycles = assessment?.detectedCycles ?? [];
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-xs" onClick={onClose}>
+    <>
       <div
-        className="flex h-full w-full max-w-2xl flex-col border-l border-slate-800 bg-[#090f1d] shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+        className="ms-backdrop-anim fixed inset-0 z-50 flex justify-end"
+        style={{ backgroundColor: "var(--bg-backdrop)" }}
+        onClick={onClose}
       >
-        <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h2 className="font-mono text-base font-semibold text-white">{tx?.reference ?? "Loading..."}</h2>
-              {tx ? <StatusBadge status={tx.status} /> : null}
-              {tx?.isSimulated ? (
-                <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300 border border-violet-500/25">
-                  SIMULATED
-                </span>
-              ) : null}
+        <div
+          ref={drawerRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          tabIndex={-1}
+          className="ms-drawer-anim flex h-full w-full max-w-2xl flex-col border-l"
+          style={{
+            backgroundColor: "var(--bg-sidebar)",
+            borderColor: "var(--border-subtle)",
+            boxShadow: "var(--shadow-lg)",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Sticky Header */}
+          <div
+            className="flex shrink-0 items-start justify-between gap-3 border-b px-5 py-4 sm:px-6"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 id={titleId} className="font-mono text-base font-semibold" style={{ color: "var(--text-primary)" }}>
+                  {tx?.reference ?? "Transaction Detail"}
+                </h2>
+                {tx ? (
+                  <button
+                    type="button"
+                    onClick={() => void copyReference()}
+                    aria-label="Copy transaction reference"
+                    className="flex h-7 w-7 items-center justify-center rounded border transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
+                  >
+                    {copied ? <Check className="h-3.5 w-3.5" style={{ color: "var(--risk-low)" }} /> : <Copy className="h-3.5 w-3.5" />}
+                  </button>
+                ) : null}
+                {tx ? <StatusBadge status={tx.status} /> : null}
+                {tx?.isSimulated ? (
+                  <span
+                    className="rounded border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide"
+                    style={{
+                      backgroundColor: "var(--info-bg)",
+                      borderColor: "var(--info-border)",
+                      color: "var(--info)",
+                    }}
+                  >
+                    SIMULATED
+                  </span>
+                ) : null}
+              </div>
+              <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
+                Explainable risk decomposition, policy thresholds, and hold controls
+              </p>
             </div>
-            <p className="mt-0.5 text-xs text-slate-400">Explainable Risk Inspection & Hold Management</p>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close transaction drawer"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="h-5 w-5" />
+            </button>
           </div>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto p-6">
-          {loading || !tx ? (
-            <div className="flex h-40 items-center justify-center text-sm text-slate-400">
-              Loading transaction analysis...
-            </div>
-          ) : (
-            <>
-              {/* Score Hero Banner */}
-              <div className="panel flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-1">
-                  <p className="text-xs uppercase tracking-wider text-slate-400">Composite Risk Score</p>
-                  <div className="flex items-baseline gap-3">
-                    <span className={`font-mono text-4xl font-bold tabular-nums ${RISK_STYLES[tx.riskLevel].text}`}>
-                      {tx.riskScore.toFixed(1)}
-                    </span>
-                    <span className="text-sm text-slate-500">/ 100</span>
-                    <RiskBadge level={tx.riskLevel} />
+          <div className="flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
+            {loadError ? (
+              <ErrorBanner message={loadError} onRetry={() => void loadTransaction(transactionId)} />
+            ) : loading || !tx ? (
+              <div className="space-y-4" aria-busy="true">
+                <SkeletonLine className="h-36 w-full" />
+                <SkeletonLine className="h-24 w-full" />
+                <SkeletonLine className="h-48 w-full" />
+              </div>
+            ) : (
+              <>
+                {/* Signature Composite Score & Threshold Ruler */}
+                <div className="ms-surface space-y-4 p-5">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold tracking-[0.04em] uppercase" style={{ color: "var(--text-muted)" }}>
+                        Composite Risk Score
+                      </p>
+                      <div className="flex flex-wrap items-baseline gap-2.5">
+                        <span
+                          className="font-mono text-4xl font-bold tracking-tight tabular-nums"
+                          style={{ color: RISK_TONE[tx.riskLevel].text }}
+                        >
+                          {tx.riskScore.toFixed(1)}
+                        </span>
+                        <span className="font-mono text-sm" style={{ color: "var(--text-muted)" }}>
+                          / 100
+                        </span>
+                        <RiskBadge level={tx.riskLevel} />
+                      </div>
+                    </div>
+                    <div
+                      className="ms-surface-sunken shrink-0 px-4 py-2.5 sm:text-right"
+                    >
+                      <p className="text-[10px] font-semibold tracking-[0.05em] uppercase" style={{ color: "var(--text-muted)" }}>
+                        Transfer Amount
+                      </p>
+                      <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums" style={{ color: "var(--text-primary)" }}>
+                        {formatCurrencyExact(tx.amount, tx.currency)}
+                      </p>
+                      <p className="mt-0.5 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                        {formatLabel(tx.channel)} · Recommended: {tx.recommendedAction}
+                      </p>
+                    </div>
                   </div>
-                  <p className="text-xs leading-relaxed text-slate-300">{tx.riskSummary}</p>
-                </div>
-                <div className="shrink-0 rounded-lg border border-slate-700/70 bg-slate-900/80 px-4 py-3 text-right">
-                  <p className="text-[11px] uppercase tracking-wider text-slate-400">Amount</p>
-                  <p className="font-mono text-xl font-semibold text-white tabular-nums">
-                    {formatCurrencyExact(tx.amount, tx.currency)}
-                  </p>
-                  <p className="mt-1 text-[11px] text-slate-400">{tx.channel}</p>
-                </div>
-              </div>
 
-              {/* Disclaimer + Meta */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 px-3.5 py-2 text-[11px] text-amber-300/90">
-                <span className="flex items-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  Demonstration estimate — not a validated real-world fraud prediction.
-                </span>
-                <span className="font-mono text-slate-400">
-                  {assessment?.modelVersion ?? "n/a"} · {assessment?.analysisLatencyMs?.toFixed(1) ?? "0"}ms
-                </span>
-              </div>
+                  <RiskRuler score={tx.riskScore} level={tx.riskLevel} />
 
-              {/* Transfer Route */}
-              <div className="panel-subtle grid grid-cols-1 gap-3 p-4 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-slate-500">Sender</p>
-                  <p className="font-medium text-slate-100">{tx.fromAccount.holderName}</p>
-                  <p className="font-mono text-xs text-slate-400">
-                    {tx.fromAccount.code} · {tx.fromAccount.country} · IP {tx.ipAddress} ({tx.ipCountry})
+                  <p className="text-[13px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                    {tx.riskSummary}
                   </p>
-                  {tx.isVpnOrProxy ? (
-                    <span className="mt-1 inline-block rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
-                      VPN / Proxy / TOR Flag
-                    </span>
-                  ) : null}
                 </div>
-                <ArrowRight className="hidden h-5 w-5 text-cyan-400 sm:block" />
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-slate-500">Recipient</p>
-                  <p className="font-medium text-slate-100">{tx.toAccount.holderName}</p>
-                  <p className="font-mono text-xs text-slate-400">
-                    {tx.toAccount.code} · {tx.destinationCountry}
-                  </p>
-                  {tx.toAccount.isWatchlisted ? (
-                    <span className="mt-1 inline-block rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
-                      Watchlisted Counterparty
-                    </span>
-                  ) : null}
-                </div>
-              </div>
 
-              {/* Explainable Risk Factors */}
-              <div className="space-y-2.5">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Explainable Risk Factors ({factors.length})
-                </h3>
-                <div className="space-y-2.5">
-                  {factors.map((f) => {
-                    const style = RISK_STYLES[f.severity];
-                    return (
-                      <div key={f.id} className="panel-subtle space-y-2 p-3.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-medium text-slate-100">{f.label}</span>
-                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-                                {f.category}
-                              </span>
+                {/* Provenance Disclaimer */}
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3.5 py-2 text-[11px]"
+                  style={{
+                    backgroundColor: "var(--risk-medium-bg)",
+                    borderColor: "var(--risk-medium-border)",
+                    color: "var(--risk-medium)",
+                  }}
+                >
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    Demonstration estimate — not a validated real-world fraud prediction.
+                  </span>
+                  <span className="font-mono" style={{ color: "var(--text-secondary)" }}>
+                    {assessment?.modelVersion ?? "n/a"} · {assessment?.analysisLatencyMs?.toFixed(1) ?? "0"} ms
+                  </span>
+                </div>
+
+                {/* Counterparty Route */}
+                <div className="ms-surface grid grid-cols-1 gap-4 p-4 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold tracking-[0.05em] uppercase" style={{ color: "var(--text-muted)" }}>
+                      Originating Account
+                    </p>
+                    <p className="mt-1 truncate text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                      {tx.fromAccount.holderName}
+                    </p>
+                    <p className="mt-0.5 font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
+                      {tx.fromAccount.code} · {tx.fromAccount.country}
+                    </p>
+                    <p className="mt-0.5 font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+                      IP {tx.ipAddress} ({tx.ipCountry})
+                    </p>
+                    {tx.isVpnOrProxy ? (
+                      <span
+                        className="mt-1.5 inline-flex rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: "var(--risk-critical-bg)",
+                          borderColor: "var(--risk-critical-border)",
+                          color: "var(--risk-critical)",
+                        }}
+                      >
+                        VPN / Proxy / TOR Flag
+                      </span>
+                    ) : null}
+                  </div>
+                  <ArrowRight className="hidden h-4 w-4 sm:block" style={{ color: "var(--text-muted)" }} aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-semibold tracking-[0.05em] uppercase" style={{ color: "var(--text-muted)" }}>
+                      Beneficiary Account
+                    </p>
+                    <p className="mt-1 truncate text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                      {tx.toAccount.holderName}
+                    </p>
+                    <p className="mt-0.5 font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
+                      {tx.toAccount.code} · {tx.destinationCountry}
+                    </p>
+                    {tx.description ? (
+                      <p className="mt-0.5 truncate text-xs" style={{ color: "var(--text-muted)" }}>
+                        {tx.description}
+                      </p>
+                    ) : null}
+                    {tx.toAccount.isWatchlisted ? (
+                      <span
+                        className="mt-1.5 inline-flex rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: "var(--risk-critical-bg)",
+                          borderColor: "var(--risk-critical-border)",
+                          color: "var(--risk-critical)",
+                        }}
+                      >
+                        Watchlisted Counterparty
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Explainable Risk Factors */}
+                <section aria-label="Explainable risk factors" className="space-y-2.5">
+                  <h3 className="text-xs font-semibold tracking-[0.04em] uppercase" style={{ color: "var(--text-secondary)" }}>
+                    Explainable Risk Factors ({factors.length})
+                  </h3>
+                  <div className="ms-surface divide-y" style={{ borderColor: "var(--border-hairline)" }}>
+                    {factors.map((f) => {
+                      const tone = RISK_TONE[f.severity];
+                      return (
+                        <div key={f.id} className="space-y-2 p-4">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[13px] font-semibold" style={{ color: "var(--text-primary)" }}>
+                                  {f.label}
+                                </span>
+                                <span
+                                  className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface-sunken)",
+                                    color: "var(--text-muted)",
+                                  }}
+                                >
+                                  {f.category}
+                                </span>
+                              </div>
+                              <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                                {f.summary}
+                              </p>
                             </div>
-                            <p className="mt-0.5 text-xs text-slate-400">{f.summary}</p>
+                            <div className="shrink-0 text-right font-mono tabular-nums">
+                              <span className="text-sm font-semibold" style={{ color: tone.text }}>
+                                {f.rawScore.toFixed(0)}
+                              </span>
+                              <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                                /100
+                              </span>
+                              <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                                +{f.contribution.toFixed(1)} pts ({(f.weight * 100).toFixed(0)}%)
+                              </p>
+                            </div>
                           </div>
-                          <div className="shrink-0 text-right font-mono tabular-nums">
-                            <span className={`text-sm font-semibold ${style.text}`}>{f.rawScore.toFixed(0)}</span>
-                            <span className="text-[11px] text-slate-500">/100</span>
-                            <p className="text-[10px] text-slate-400">
-                              +{(f.contribution).toFixed(1)} pts ({(f.weight * 100).toFixed(0)}%)
+                          <div
+                            className="h-1.5 w-full overflow-hidden rounded-full"
+                            style={{ backgroundColor: "var(--bg-surface-sunken)" }}
+                            aria-hidden="true"
+                          >
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: `${Math.min(100, Math.max(2, f.rawScore))}%`,
+                                backgroundColor: tone.bar,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* Detected Mule Cycles */}
+                {cycles.length > 0 ? (
+                  <section aria-label="Detected money-mule cycles" className="space-y-2.5">
+                    <h3
+                      className="flex items-center gap-1.5 text-xs font-semibold tracking-[0.04em] uppercase"
+                      style={{ color: "var(--risk-critical)" }}
+                    >
+                      <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+                      Detected Money-Mule Cycles
+                    </h3>
+                    {cycles.map((c) => (
+                      <div
+                        key={c.cycle_id}
+                        className="rounded-lg border p-4"
+                        style={{
+                          backgroundColor: "var(--risk-critical-bg)",
+                          borderColor: "var(--risk-critical-border)",
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-semibold" style={{ color: "var(--risk-critical)" }}>
+                            {c.cycle_id} ({c.length}-hop cycle)
+                          </span>
+                          <span className="font-mono text-xs" style={{ color: "var(--text-primary)" }}>
+                            {formatCurrencyExact(c.total_amount)} cycled · {(c.pass_through_ratio * 100).toFixed(1)}% retention
+                          </span>
+                        </div>
+                        <p className="mt-2 break-words font-mono text-xs font-medium" style={{ color: "var(--text-primary)" }}>
+                          {c.nodes.join(" → ")}
+                        </p>
+                      </div>
+                    ))}
+                  </section>
+                ) : null}
+
+                {/* Analyst Review & Hold Status */}
+                <section aria-label="Analyst review controls" className="ms-surface space-y-3.5 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3
+                      className="flex items-center gap-1.5 text-xs font-semibold tracking-[0.04em] uppercase"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <ShieldCheck className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                      Analyst Review &amp; Hold Decision
+                    </h3>
+                    {tx.reviewedBy ? (
+                      <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                        Last reviewed by <span className="font-mono font-medium">{tx.reviewedBy}</span>
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {tx.reviewNote ? (
+                    <p
+                      className="ms-surface-sunken px-3 py-2 text-xs leading-relaxed"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      Current note: {tx.reviewNote}
+                    </p>
+                  ) : null}
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="space-y-1">
+                      <label htmlFor={reviewerId} className="block text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+                        Reviewer
+                      </label>
+                      <input
+                        id={reviewerId}
+                        type="text"
+                        value={reviewedBy}
+                        onChange={(e) => setReviewedBy(e.target.value)}
+                        className="ms-input text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1 sm:col-span-2">
+                      <label htmlFor={noteId} className="block text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+                        Compliance Note
+                      </label>
+                      <input
+                        id={noteId}
+                        type="text"
+                        value={reviewNote}
+                        onChange={(e) => setReviewNote(e.target.value)}
+                        placeholder="Decision rationale or verification details..."
+                        className="ms-input text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={submitting !== null}
+                      onClick={() => void submitReview("CLEARED")}
+                      className="ms-btn ms-btn-success min-h-[38px]"
+                    >
+                      {submitting === "CLEARED" ? "Clearing..." : "Clear & Release"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting !== null}
+                      onClick={() => void submitReview("APPROVED")}
+                      className="ms-btn ms-btn-info min-h-[38px]"
+                    >
+                      {submitting === "APPROVED" ? "Approving..." : "Approve"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting !== null}
+                      onClick={() => void submitReview("UNDER_REVIEW")}
+                      className="ms-btn ms-btn-caution min-h-[38px]"
+                    >
+                      {submitting === "UNDER_REVIEW" ? "Flagging..." : "Under Review"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting !== null}
+                      onClick={() => void submitReview("HELD")}
+                      className="ms-btn ms-btn-warning min-h-[38px]"
+                    >
+                      {submitting === "HELD" ? "Holding..." : "Place Hold"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting !== null}
+                      onClick={() => setConfirmBlock(true)}
+                      className="ms-btn ms-btn-danger min-h-[38px]"
+                    >
+                      Block Transfer
+                    </button>
+                  </div>
+                </section>
+
+                {/* Audit Trail */}
+                <section aria-label="Audit ledger events" className="space-y-2.5">
+                  <h3
+                    className="flex items-center gap-1.5 text-xs font-semibold tracking-[0.04em] uppercase"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                    Audit Ledger Events ({tx.auditEvents?.length ?? 0})
+                  </h3>
+                  <div className="ms-surface divide-y" style={{ borderColor: "var(--border-hairline)" }}>
+                    {(tx.auditEvents ?? []).length === 0 ? (
+                      <p className="px-4 py-5 text-center text-xs" style={{ color: "var(--text-muted)" }}>
+                        No audit events recorded for this transaction.
+                      </p>
+                    ) : (
+                      (tx.auditEvents ?? []).map((ev) => (
+                        <div key={ev.id} className="flex flex-col gap-1 px-4 py-3 text-xs sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                          <div className="min-w-0">
+                            <span
+                              className="font-mono text-[11px] font-semibold"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              {ev.eventType}
+                            </span>
+                            <p className="mt-0.5 leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                              {ev.summary}
                             </p>
                           </div>
+                          <div className="shrink-0 font-mono text-[11px] sm:text-right" style={{ color: "var(--text-muted)" }}>
+                            <p>{ev.actor}</p>
+                            <p>{formatDateTime(ev.createdAt)}</p>
+                          </div>
                         </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                          <div
-                            className={`h-full rounded-full transition-all ${style.bar}`}
-                            style={{ width: `${Math.min(100, Math.max(2, f.rawScore))}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Detected Mule Cycles */}
-              {cycles.length > 0 ? (
-                <div className="space-y-2.5">
-                  <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-rose-300">
-                    <GitBranch className="h-3.5 w-3.5" /> Detected Money-Mule Cycles
-                  </h3>
-                  {cycles.map((c) => (
-                    <div key={c.cycle_id} className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-xs font-semibold text-rose-300">
-                          {c.cycle_id} ({c.length}-hop cycle)
-                        </span>
-                        <span className="font-mono text-xs text-rose-200">
-                          {formatCurrencyExact(c.total_amount)} cycled · {(c.pass_through_ratio * 100).toFixed(1)}% retention
-                        </span>
-                      </div>
-                      <p className="mt-2 font-mono text-xs text-slate-100">{c.nodes.join(" → ")}</p>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-
-              {/* Analyst Review & Hold Controls */}
-              <div className="panel space-y-3 p-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
-                    <ShieldCheck className="h-3.5 w-3.5 text-cyan-400" /> Analyst Review & Hold Status
-                  </h3>
-                  {tx.reviewedBy ? (
-                    <span className="text-[11px] text-slate-400">
-                      Last reviewed by {tx.reviewedBy}
-                    </span>
-                  ) : null}
-                </div>
-
-                {tx.reviewNote ? (
-                  <p className="rounded-md bg-slate-900/70 px-3 py-2 text-xs text-slate-300">
-                    Current note: {tx.reviewNote}
-                  </p>
-                ) : null}
-
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <input
-                    type="text"
-                    value={reviewedBy}
-                    onChange={(e) => setReviewedBy(e.target.value)}
-                    placeholder="Reviewer name"
-                    className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={reviewNote}
-                    onChange={(e) => setReviewNote(e.target.value)}
-                    placeholder="Compliance note or rationale..."
-                    className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
-                  />
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    disabled={submitting}
-                    onClick={() => submitReview("CLEARED")}
-                    className="rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
-                  >
-                    Clear & Release
-                  </button>
-                  <button
-                    disabled={submitting}
-                    onClick={() => submitReview("APPROVED")}
-                    className="rounded-lg border border-sky-500/30 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
-                  >
-                    Approve
-                  </button>
-                  <button
-                    disabled={submitting}
-                    onClick={() => submitReview("UNDER_REVIEW")}
-                    className="rounded-lg border border-amber-500/30 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
-                  >
-                    Flag Under Review
-                  </button>
-                  <button
-                    disabled={submitting}
-                    onClick={() => submitReview("HELD")}
-                    className="rounded-lg border border-orange-500/30 bg-orange-500/15 px-3 py-1.5 text-xs font-medium text-orange-300 hover:bg-orange-500/25 disabled:opacity-50"
-                  >
-                    Place Hold
-                  </button>
-                  <button
-                    disabled={submitting}
-                    onClick={() => submitReview("BLOCKED")}
-                    className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/25 disabled:opacity-50"
-                  >
-                    Block Transfer
-                  </button>
-                </div>
-
-                {message ? (
-                  <p className="flex items-center gap-1.5 text-xs text-cyan-300">
-                    <CheckCircle2 className="h-3.5 w-3.5" /> {message}
-                  </p>
-                ) : null}
-              </div>
-
-              {/* Audit Trail */}
-              <div className="space-y-2">
-                <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  <Clock className="h-3.5 w-3.5" /> Audit Ledger Events
-                </h3>
-                <div className="space-y-2">
-                  {(tx.auditEvents ?? []).map((ev) => (
-                    <div key={ev.id} className="panel-subtle flex items-start justify-between gap-3 px-3.5 py-2.5 text-xs">
-                      <div>
-                        <span className="font-mono text-[10px] font-semibold text-cyan-400">{ev.eventType}</span>
-                        <p className="mt-0.5 text-slate-300">{ev.summary}</p>
-                      </div>
-                      <div className="shrink-0 text-right text-[10px] text-slate-500">
-                        <p>{ev.actor}</p>
-                        <p>{formatDateTime(ev.createdAt)}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
+                      ))
+                    )}
+                  </div>
+                </section>
+              </>
+            )}
+          </div>
         </div>
       </div>
-    </div>
+
+      <ConfirmDialog
+        open={confirmBlock}
+        title={`Block ${tx?.reference ?? "transaction"}?`}
+        description="Blocking marks this transfer as blocked, releases any held funds back from hold without settling to the beneficiary, resolves open alerts, and records an immutable audit event."
+        confirmLabel="Confirm Block"
+        tone="danger"
+        busy={submitting === "BLOCKED"}
+        onConfirm={() => void submitReview("BLOCKED")}
+        onCancel={() => setConfirmBlock(false)}
+      />
+    </>
   );
 }
