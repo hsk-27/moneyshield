@@ -109,10 +109,7 @@ export default function App() {
       {activePage === "mules" ? <MuleDetectionPage refreshSignal={refreshSignal} /> : null}
 
       {activePage === "simulator" ? (
-        <SimulatorPage
-          onDataChanged={triggerRefresh}
-          onInspectTransaction={(id) => setInspectedTxId(id)}
-        />
+        <SimulatorPage onDataChanged={triggerRefresh} onInspectTransaction={openTransaction} />
       ) : null}
 
       {activePage === "audit" ? (
