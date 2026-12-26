@@ -1,345 +1,558 @@
-import {
-  Activity,
-  AlertOctagon,
-  Bell,
-  DollarSign,
-  PauseCircle,
-  ShieldAlert,
-} from "lucide-react";
+import { ArrowRight, Bell, GitBranch } from "lucide-react";
 import {
   Area,
   Bar,
   BarChart,
   CartesianGrid,
-  Cell,
   ComposedChart,
   Line,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import type { NavKey } from "../hooks/useHashRoute";
 import { RiskBadge, StatusBadge } from "../components/RiskBadge";
-import { StatCard } from "../components/StatCard";
+import { RiskRuler } from "../components/RiskRuler";
+import { OverviewSkeleton } from "../components/Skeleton";
+import { EmptyState, ErrorBanner, PageHeader } from "../components/ui";
 import type { AlertRecord, OverviewAnalytics, TransactionRecord } from "../types";
-import { formatCurrency, formatDateTime, formatShortDate, RISK_STYLES } from "../utils/format";
+import { formatCurrency, formatDateTime, formatLabel, formatShortDate, RISK_TONE } from "../utils/format";
+import { useChartPalette } from "../utils/theme";
 
 interface OverviewPageProps {
   analytics: OverviewAnalytics | null;
   recentHighRisk: TransactionRecord[];
   openAlerts: AlertRecord[];
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
   onInspectTransaction: (id: string) => void;
-  onNavigate: (page: "transactions" | "alerts" | "analytics" | "mules") => void;
+  onNavigate: (page: NavKey) => void;
 }
 
 export function OverviewPage({
   analytics,
   recentHighRisk,
   openAlerts,
+  loading,
+  error,
+  onRetry,
   onInspectTransaction,
   onNavigate,
 }: OverviewPageProps) {
-  if (!analytics) {
-    return <div className="flex h-64 items-center justify-center text-sm text-slate-400">Loading monitoring dashboard...</div>;
+  const palette = useChartPalette();
+
+  if (error && !analytics) {
+    return (
+      <div className="space-y-5">
+        <PageHeader
+          title="Monitoring Overview"
+          description="Live posture across the PostgreSQL transaction ledger and FastAPI risk engine."
+        />
+        <ErrorBanner message={error} onRetry={onRetry} />
+      </div>
+    );
+  }
+
+  if (loading || !analytics) {
+    return <OverviewSkeleton />;
   }
 
   const { kpis, dailyTrends, riskDistribution, channelBreakdown, topRiskyAccounts } = analytics;
+  const totalRiskCount = riskDistribution.reduce((sum, item) => sum + item.count, 0) || 1;
+
+  const summaryCells = [
+    {
+      label: "Transactions",
+      value: kpis.totalTransactions.toLocaleString(),
+      detail: `${kpis.last24hCount} in last 24h`,
+      accent: "var(--text-primary)",
+    },
+    {
+      label: "Total Volume",
+      value: formatCurrency(kpis.totalVolume),
+      detail: `Avg ${formatCurrency(kpis.avgAmount)}`,
+      accent: "var(--text-primary)",
+    },
+    {
+      label: "Avg Risk Score",
+      value: kpis.avgRiskScore.toFixed(1),
+      detail: `${kpis.highRiskCount} high / critical`,
+      accent: kpis.avgRiskScore >= 50 ? "var(--risk-medium)" : "var(--text-primary)",
+    },
+    {
+      label: "Open Alerts",
+      value: String(kpis.openAlerts),
+      detail: `${kpis.criticalAlerts} critical`,
+      accent: kpis.openAlerts > 0 ? "var(--risk-critical)" : "var(--risk-low)",
+    },
+    {
+      label: "Held / Review",
+      value: String(kpis.heldCount),
+      detail: `${kpis.blockedCount} blocked`,
+      accent: kpis.heldCount > 0 ? "var(--risk-high)" : "var(--text-primary)",
+    },
+    {
+      label: "Risk Exposure",
+      value: formatCurrency(kpis.highRiskVolume),
+      detail: `${kpis.frozenAccounts} frozen accts`,
+      accent: "var(--risk-critical)",
+    },
+  ];
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight text-white">Transaction Monitoring Dashboard</h2>
-          <p className="mt-1 text-sm text-slate-400">
-            Real-time oversight across PostgreSQL transaction ledger and FastAPI risk scoring
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <button
-            onClick={() => onNavigate("mules")}
-            className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
-          >
-            Run Mule Cycle Scan
-          </button>
-          <button
-            onClick={() => onNavigate("analytics")}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-          >
-            Deep SQL Analytics
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="Monitoring Overview"
+        description="Live posture across the PostgreSQL transaction ledger and FastAPI risk engine."
+        actions={
+          <>
+            <button type="button" onClick={() => onNavigate("mules")} className="ms-btn ms-btn-secondary min-h-[40px]">
+              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+              Mule Cycle Scan
+            </button>
+            <button type="button" onClick={() => onNavigate("analytics")} className="ms-btn ms-btn-secondary min-h-[40px]">
+              SQL Analytics
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </>
+        }
+      />
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <StatCard
-          label="Transactions"
-          value={kpis.totalTransactions.toLocaleString()}
-          sublabel={`${kpis.last24hCount} in last 24h`}
-          icon={Activity}
-          tone="cyan"
-        />
-        <StatCard
-          label="Total Volume"
-          value={formatCurrency(kpis.totalVolume)}
-          sublabel={`Avg ${formatCurrency(kpis.avgAmount)}`}
-          icon={DollarSign}
-          tone="default"
-        />
-        <StatCard
-          label="Avg Risk Score"
-          value={kpis.avgRiskScore.toFixed(1)}
-          sublabel={`${kpis.highRiskCount} high/critical txns`}
-          icon={ShieldAlert}
-          tone={kpis.avgRiskScore >= 45 ? "amber" : "emerald"}
-        />
-        <StatCard
-          label="Open Alerts"
-          value={String(kpis.openAlerts)}
-          sublabel={`${kpis.criticalAlerts} critical`}
-          icon={Bell}
-          tone={kpis.openAlerts > 0 ? "rose" : "emerald"}
-        />
-        <StatCard
-          label="Held / Review"
-          value={String(kpis.heldCount)}
-          sublabel={`${kpis.blockedCount} blocked`}
-          icon={PauseCircle}
-          tone="orange"
-        />
-        <StatCard
-          label="Risk Exposure"
-          value={formatCurrency(kpis.highRiskVolume)}
-          sublabel={`${kpis.frozenAccounts} frozen accts`}
-          icon={AlertOctagon}
-          tone="rose"
-        />
-      </div>
+      {error ? <ErrorBanner message={error} onRetry={onRetry} /> : null}
+
+      {/* Editorial Ledger Summary Register — single divided strip */}
+      <section aria-label="Key monitoring metrics" className="ms-surface overflow-hidden">
+        <dl className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
+          {summaryCells.map((cell, idx) => (
+            <div
+              key={cell.label}
+              className="flex flex-col justify-between p-4"
+              style={{
+                borderRight: idx < summaryCells.length - 1 ? "1px solid var(--border-hairline)" : undefined,
+                borderBottom: "1px solid var(--border-hairline)",
+                marginBottom: "-1px",
+              }}
+            >
+              <dt className="text-[11px] font-semibold tracking-[0.04em] uppercase" style={{ color: "var(--text-muted)" }}>
+                {cell.label}
+              </dt>
+              <dd
+                className="mt-2 font-mono text-[22px] font-semibold leading-none tracking-tight tabular-nums"
+                style={{ color: cell.accent }}
+              >
+                {cell.value}
+              </dd>
+              <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
+                {cell.detail}
+              </p>
+            </div>
+          ))}
+        </dl>
+      </section>
 
       {/* Primary Charts Row */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-        <div className="panel p-5 xl:col-span-2">
-          <div className="mb-4 flex items-center justify-between">
+        <section className="ms-surface p-5 xl:col-span-2">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-white">Daily Volume & 3-Day Rolling Average</h3>
-              <p className="text-xs text-slate-400">PostgreSQL CTE + AVG() OVER (ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)</p>
+              <h2 className="text-[15px] font-semibold" style={{ color: "var(--text-primary)" }}>
+                Daily Volume &amp; 3-Day Rolling Average
+              </h2>
+              <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                PostgreSQL CTE with AVG() OVER (ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)
+              </p>
+            </div>
+            <div className="flex items-center gap-4 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: palette.volume }} aria-hidden="true" />
+                Daily Volume
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-0.5 w-3.5" style={{ backgroundColor: palette.rolling }} aria-hidden="true" />
+                3d Rolling Avg
+              </span>
             </div>
           </div>
-          <div className="h-[280px]">
+          <div className="h-[268px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={dailyTrends}>
-                <defs>
-                  <linearGradient id="volGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="date" tickFormatter={formatShortDate} stroke="#64748b" fontSize={11} />
-                <YAxis stroke="#64748b" fontSize={11} tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
+              <ComposedChart data={dailyTrends} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} vertical={false} />
+                <XAxis
+                  dataKey="date"
+                  tickFormatter={formatShortDate}
+                  minTickGap={24}
+                  stroke={palette.axis}
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={{ stroke: palette.grid }}
+                />
+                <YAxis
+                  stroke={palette.axis}
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`}
+                />
                 <Tooltip
-                  contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", borderRadius: 8, fontSize: 12 }}
                   formatter={(value: number, name: string) => [
                     name === "suspiciousCount" ? value : formatCurrency(value),
                     name === "volume" ? "Daily Volume" : name === "rolling3dAvgVolume" ? "3d Rolling Avg" : "Suspicious",
                   ]}
                   labelFormatter={(l) => formatShortDate(String(l))}
                 />
-                <Area type="monotone" dataKey="volume" stroke="#06b6d4" strokeWidth={2} fill="url(#volGrad)" isAnimationActive={false} />
-                <Line type="monotone" dataKey="rolling3dAvgVolume" stroke="#f59e0b" strokeWidth={2} dot={false} isAnimationActive={false} />
+                <Area
+                  type="monotone"
+                  dataKey="volume"
+                  stroke={palette.volume}
+                  strokeWidth={2}
+                  fill={palette.volumeFill}
+                  isAnimationActive={false}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="rolling3dAvgVolume"
+                  stroke={palette.rolling}
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
-        </div>
+        </section>
 
-        <div className="panel p-5">
-          <div className="mb-3">
-            <h3 className="text-sm font-semibold text-white">Risk Distribution</h3>
-            <p className="text-xs text-slate-400">Share of transactions by risk tier</p>
+        {/* Risk Tier Proportional Stacked Bar (clearer than a donut for exact shares) */}
+        <section className="ms-surface flex flex-col justify-between p-5">
+          <div>
+            <h2 className="text-[15px] font-semibold" style={{ color: "var(--text-primary)" }}>
+              Risk Tier Distribution
+            </h2>
+            <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+              Share of {totalRiskCount.toLocaleString()} scored transactions by tier
+            </p>
+
+            <div
+              className="mt-6 flex h-5 w-full overflow-hidden rounded border"
+              style={{ borderColor: "var(--border-subtle)" }}
+              role="img"
+              aria-label={riskDistribution.map((d) => `${d.level}: ${d.count} (${d.sharePct}%)`).join(", ")}
+            >
+              {riskDistribution.map((d) => {
+                if (d.count === 0) return null;
+                return (
+                  <div
+                    key={d.level}
+                    title={`${d.level}: ${d.count} (${d.sharePct}%)`}
+                    style={{
+                      width: `${(d.count / totalRiskCount) * 100}%`,
+                      backgroundColor: RISK_TONE[d.level].bar,
+                    }}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="mt-5 divide-y" style={{ borderColor: "var(--border-hairline)" }}>
+              {riskDistribution.map((d) => (
+                <div key={d.level} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="h-2.5 w-2.5 rounded-sm"
+                      style={{ backgroundColor: RISK_TONE[d.level].bar }}
+                      aria-hidden="true"
+                    />
+                    <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                      {formatLabel(d.level)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 font-mono tabular-nums">
+                    <span style={{ color: "var(--text-muted)" }}>{formatCurrency(d.volume)}</span>
+                    <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                      {d.count}
+                    </span>
+                    <span className="w-12 text-right" style={{ color: "var(--text-secondary)" }}>
+                      {d.sharePct.toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="h-[200px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={riskDistribution}
-                  dataKey="count"
-                  nameKey="level"
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={55}
-                  outerRadius={82}
-                  paddingAngle={3}
-                  isAnimationActive={false}
-                >
-                  {riskDistribution.map((entry) => (
-                    <Cell key={entry.level} fill={RISK_STYLES[entry.level].hex} />
-                  ))}
-                </Pie>
-                <Tooltip
-                  contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", borderRadius: 8, fontSize: 12 }}
-                />
-              </PieChart>
-            </ResponsiveContainer>
+
+          <div className="mt-4 border-t pt-3.5" style={{ borderColor: "var(--border-hairline)" }}>
+            <p className="mb-2 text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+              Portfolio average risk against policy thresholds
+            </p>
+            <RiskRuler
+              score={kpis.avgRiskScore}
+              level={
+                kpis.avgRiskScore >= 85
+                  ? "CRITICAL"
+                  : kpis.avgRiskScore >= 70
+                    ? "HIGH"
+                    : kpis.avgRiskScore >= 45
+                      ? "MEDIUM"
+                      : "LOW"
+              }
+            />
           </div>
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            {riskDistribution.map((d) => (
-              <div key={d.level} className="panel-subtle flex items-center justify-between px-3 py-1.5 text-xs">
-                <span className="flex items-center gap-1.5 text-slate-300">
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: RISK_STYLES[d.level].hex }} />
-                  {d.level}
-                </span>
-                <span className="font-mono text-slate-200 tabular-nums">
-                  {d.count} ({d.sharePct}%)
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
+        </section>
       </div>
 
-      {/* High-Risk Transactions & Open Alerts */}
+      {/* Priority Transactions & Active Alerts */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-        <div className="panel overflow-hidden xl:col-span-2">
-          <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-            <h3 className="text-sm font-semibold text-white">Flagged & High-Risk Transactions</h3>
+        <section className="ms-surface overflow-hidden xl:col-span-2">
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3.5"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <div>
+              <h2 className="text-[15px] font-semibold" style={{ color: "var(--text-primary)" }}>
+                Priority Review Queue
+              </h2>
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                Recent transactions scoring 50 or above
+              </p>
+            </div>
             <button
+              type="button"
               onClick={() => onNavigate("transactions")}
-              className="text-xs font-medium text-cyan-400 hover:text-cyan-300"
+              className="ms-btn ms-btn-ghost min-h-[34px] px-2.5 text-xs"
+              style={{ color: "var(--accent)" }}
             >
-              View full ledger →
+              Full ledger
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-800/80 bg-slate-900/50 text-[11px] uppercase tracking-wider text-slate-400">
-                <tr>
-                  <th className="px-4 py-2.5">Reference</th>
-                  <th className="px-4 py-2.5">Route</th>
-                  <th className="px-4 py-2.5 text-right">Amount</th>
-                  <th className="px-4 py-2.5">Risk</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Time</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {recentHighRisk.map((tx) => (
-                  <tr
-                    key={tx.id}
-                    onClick={() => onInspectTransaction(tx.id)}
-                    className="cursor-pointer transition-colors hover:bg-slate-800/40"
-                  >
-                    <td className="px-4 py-3 font-mono font-medium text-cyan-300">{tx.reference}</td>
-                    <td className="px-4 py-3">
-                      <span className="font-mono text-slate-200">{tx.fromAccount.code}</span>
-                      <span className="mx-1.5 text-slate-500">→</span>
-                      <span className="font-mono text-slate-200">{tx.toAccount.code}</span>
-                      <span className="ml-1.5 text-[10px] text-slate-500">({tx.destinationCountry})</span>
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-slate-100 tabular-nums">
-                      {formatCurrency(tx.amount)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <RiskBadge level={tx.riskLevel} score={tx.riskScore} />
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge status={tx.status} />
-                    </td>
-                    <td className="px-4 py-3 text-slate-400">{formatDateTime(tx.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
 
-        <div className="panel flex flex-col">
-          <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-            <h3 className="text-sm font-semibold text-white">Active Alerts Queue</h3>
+          {recentHighRisk.length === 0 ? (
+            <EmptyState
+              icon={Bell}
+              title="No elevated-risk transactions"
+              description="Transactions scoring 50 or higher appear here for rapid inspection."
+            />
+          ) : (
+            <>
+              {/* Desktop Table */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="ms-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Reference</th>
+                      <th scope="col">Route</th>
+                      <th scope="col" className="text-right">Amount</th>
+                      <th scope="col">Score</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recentHighRisk.map((tx) => (
+                      <tr key={tx.id} className="ms-table-row-interactive">
+                        <td>
+                          <button
+                            type="button"
+                            onClick={() => onInspectTransaction(tx.id)}
+                            className="font-mono text-xs font-semibold underline-offset-2 hover:underline"
+                            style={{ color: "var(--accent)" }}
+                          >
+                            {tx.reference}
+                          </button>
+                        </td>
+                        <td className="font-mono text-xs whitespace-nowrap">
+                          <span style={{ color: "var(--text-primary)" }}>{tx.fromAccount.code}</span>
+                          <span className="mx-1" style={{ color: "var(--text-muted)" }}>→</span>
+                          <span style={{ color: "var(--text-primary)" }}>{tx.toAccount.code}</span>
+                          <span className="ml-1 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                            ({tx.destinationCountry})
+                          </span>
+                        </td>
+                        <td className="text-right font-mono font-medium tabular-nums" style={{ color: "var(--text-primary)" }}>
+                          {formatCurrency(tx.amount)}
+                        </td>
+                        <td>
+                          <RiskRuler score={tx.riskScore} level={tx.riskLevel} compact />
+                        </td>
+                        <td>
+                          <StatusBadge status={tx.status} />
+                        </td>
+                        <td className="whitespace-nowrap text-xs" style={{ color: "var(--text-muted)" }}>
+                          {formatDateTime(tx.createdAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Stacked Cards */}
+              <div className="divide-y md:hidden" style={{ borderColor: "var(--border-hairline)" }}>
+                {recentHighRisk.map((tx) => (
+                  <button
+                    key={tx.id}
+                    type="button"
+                    onClick={() => onInspectTransaction(tx.id)}
+                    className="flex w-full flex-col gap-2 px-4 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold" style={{ color: "var(--accent)" }}>
+                        {tx.reference}
+                      </span>
+                      <span className="font-mono text-sm font-semibold tabular-nums" style={{ color: "var(--text-primary)" }}>
+                        {formatCurrency(tx.amount)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-mono" style={{ color: "var(--text-secondary)" }}>
+                        {tx.fromAccount.code} → {tx.toAccount.code} ({tx.destinationCountry})
+                      </span>
+                      <span style={{ color: "var(--text-muted)" }}>{formatDateTime(tx.createdAt)}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <RiskBadge level={tx.riskLevel} score={tx.riskScore} />
+                      <StatusBadge status={tx.status} />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="ms-surface flex flex-col">
+          <div
+            className="flex items-center justify-between border-b px-5 py-3.5"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <h2 className="text-[15px] font-semibold" style={{ color: "var(--text-primary)" }}>
+              Open Alerts
+            </h2>
             <button
+              type="button"
               onClick={() => onNavigate("alerts")}
-              className="text-xs font-medium text-cyan-400 hover:text-cyan-300"
+              className="ms-btn ms-btn-ghost min-h-[34px] px-2.5 text-xs"
+              style={{ color: "var(--accent)" }}
             >
-              Manage →
+              Manage
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
-          <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
-            {openAlerts.length === 0 ? (
-              <p className="py-8 text-center text-xs text-slate-500">No active alerts right now.</p>
-            ) : (
-              openAlerts.slice(0, 5).map((alert) => (
+
+          {openAlerts.length === 0 ? (
+            <EmptyState
+              icon={Bell}
+              title="Queue is clear"
+              description="No unreviewed alerts are currently open."
+            />
+          ) : (
+            <div className="divide-y" style={{ borderColor: "var(--border-hairline)" }}>
+              {openAlerts.slice(0, 5).map((alert) => (
                 <button
                   key={alert.id}
+                  type="button"
                   onClick={() => onInspectTransaction(alert.transactionId)}
-                  className="panel-subtle w-full p-3 text-left transition-colors hover:border-slate-600"
+                  className="flex w-full flex-col gap-1.5 px-5 py-3.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-semibold text-slate-100">{alert.title}</span>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[13px] font-semibold leading-snug" style={{ color: "var(--text-primary)" }}>
+                      {alert.title}
+                    </span>
                     <RiskBadge level={alert.severity} score={alert.riskScore} />
                   </div>
-                  <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">{alert.reason}</p>
+                  <p className="line-clamp-2 text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                    {alert.reason}
+                  </p>
                 </button>
-              ))
-            )}
-          </div>
-        </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
-      {/* Bottom Row: Channel Breakdown & Top Risky Accounts */}
+      {/* Bottom Row */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        <div className="panel p-5">
-          <h3 className="text-sm font-semibold text-white">Volume & Avg Risk by Channel</h3>
-          <p className="mb-4 text-xs text-slate-400">SQL RANK() OVER (ORDER BY volume DESC) breakdown</p>
-          <div className="h-[220px]">
+        <section className="ms-surface p-5">
+          <h2 className="text-[15px] font-semibold" style={{ color: "var(--text-primary)" }}>
+            Volume by Payment Channel
+          </h2>
+          <p className="mb-4 mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+            SQL RANK() OVER (ORDER BY volume DESC)
+          </p>
+          <div className="h-[230px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={channelBreakdown}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="channel" stroke="#64748b" fontSize={11} />
-                <YAxis stroke="#64748b" fontSize={11} tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", borderRadius: 8, fontSize: 12 }}
-                  formatter={(v: number) => formatCurrency(v)}
+              <BarChart data={channelBreakdown} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} vertical={false} />
+                <XAxis
+                  dataKey="channel"
+                  tickFormatter={(v) => formatLabel(String(v))}
+                  stroke={palette.axis}
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={{ stroke: palette.grid }}
                 />
-                <Bar dataKey="volume" fill="#0ea5e9" radius={[6, 6, 0, 0]} isAnimationActive={false} />
+                <YAxis
+                  stroke={palette.axis}
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`}
+                />
+                <Tooltip formatter={(v: number) => [formatCurrency(v), "Volume"]} />
+                <Bar dataKey="volume" fill={palette.bar} radius={[4, 4, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </div>
+        </section>
 
-        <div className="panel overflow-hidden">
-          <div className="border-b border-slate-800 px-5 py-3.5">
-            <h3 className="text-sm font-semibold text-white">Highest-Risk Sender Accounts</h3>
-            <p className="text-xs text-slate-400">Ranked with SQL RANK() &amp; PERCENT_RANK()</p>
+        <section className="ms-surface overflow-hidden">
+          <div className="border-b px-5 py-3.5" style={{ borderColor: "var(--border-subtle)" }}>
+            <h2 className="text-[15px] font-semibold" style={{ color: "var(--text-primary)" }}>
+              Highest-Risk Sender Accounts
+            </h2>
+            <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+              Ranked with SQL RANK() &amp; PERCENT_RANK()
+            </p>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-800/80 bg-slate-900/50 text-[11px] uppercase tracking-wider text-slate-400">
+            <table className="ms-table">
+              <thead>
                 <tr>
-                  <th className="px-4 py-2">Rank</th>
-                  <th className="px-4 py-2">Account</th>
-                  <th className="px-4 py-2 text-right">Outflow</th>
-                  <th className="px-4 py-2 text-right">Avg Risk</th>
-                  <th className="px-4 py-2 text-right">Flagged</th>
+                  <th scope="col">Rank</th>
+                  <th scope="col">Account</th>
+                  <th scope="col" className="text-right">Outflow</th>
+                  <th scope="col" className="text-right">Avg Risk</th>
+                  <th scope="col" className="text-right">Flagged</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody>
                 {topRiskyAccounts.slice(0, 6).map((a) => (
-                  <tr key={a.id} className="hover:bg-slate-800/30">
-                    <td className="px-4 py-2.5 font-mono text-slate-400">#{a.riskRank}</td>
-                    <td className="px-4 py-2.5">
-                      <p className="font-medium text-slate-200">{a.holderName}</p>
-                      <p className="font-mono text-[10px] text-slate-500">
+                  <tr key={a.id}>
+                    <td className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+                      #{a.riskRank}
+                    </td>
+                    <td>
+                      <p className="text-[13px] font-medium" style={{ color: "var(--text-primary)" }}>
+                        {a.holderName}
+                      </p>
+                      <p className="font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
                         {a.code} · {a.country} · P{a.outflowPercentile}
                       </p>
                     </td>
-                    <td className="px-4 py-2.5 text-right font-mono text-slate-200 tabular-nums">
+                    <td className="text-right font-mono tabular-nums" style={{ color: "var(--text-primary)" }}>
                       {formatCurrency(a.totalOutflow)}
                     </td>
-                    <td className="px-4 py-2.5 text-right font-mono text-amber-300 tabular-nums">
+                    <td
+                      className="text-right font-mono font-semibold tabular-nums"
+                      style={{ color: a.avgRisk >= 70 ? "var(--risk-critical)" : a.avgRisk >= 45 ? "var(--risk-medium)" : "var(--text-secondary)" }}
+                    >
                       {a.avgRisk.toFixed(1)}
                     </td>
-                    <td className="px-4 py-2.5 text-right font-mono text-rose-300 tabular-nums">
+                    <td
+                      className="text-right font-mono tabular-nums"
+                      style={{ color: a.highRiskTxns > 0 ? "var(--risk-critical)" : "var(--text-muted)" }}
+                    >
                       {a.highRiskTxns}
                     </td>
                   </tr>
@@ -347,7 +560,7 @@ export function OverviewPage({
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );

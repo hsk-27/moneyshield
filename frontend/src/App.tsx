@@ -74,8 +74,11 @@ export default function App() {
           analytics={analytics}
           recentHighRisk={recentHighRisk}
           openAlerts={openAlerts}
-          onInspectTransaction={(id) => setInspectedTxId(id)}
-          onNavigate={(p) => setActivePage(p)}
+          loading={globalLoading && !analytics}
+          error={globalError}
+          onRetry={triggerRefresh}
+          onInspectTransaction={openTransaction}
+          onNavigate={navigate}
         />
       ) : null}
 
