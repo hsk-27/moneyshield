@@ -95,7 +95,11 @@ export default function App() {
       ) : null}
 
       {activePage === "accounts" ? (
-        <AccountsPage refreshSignal={refreshSignal} onAccountsChanged={triggerRefresh} />
+        <AccountsPage
+          refreshSignal={refreshSignal}
+          onAccountsChanged={triggerRefresh}
+          onInspectTransaction={openTransaction}
+        />
       ) : null}
 
       {activePage === "analytics" ? <AnalyticsPage refreshSignal={refreshSignal} /> : null}
