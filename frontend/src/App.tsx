@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
-import { Layout, type NavKey } from "./components/Layout";
+import { Layout } from "./components/Layout";
 import { TransactionDrawer } from "./components/TransactionDrawer";
 import { TransactionModal } from "./components/TransactionModal";
+import { useHashRoute } from "./hooks/useHashRoute";
 import { AccountsPage } from "./pages/AccountsPage";
 import { AlertsPage } from "./pages/AlertsPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
@@ -14,18 +15,22 @@ import { TransactionsPage } from "./pages/TransactionsPage";
 import type { Account, AlertRecord, HealthStatus, OverviewAnalytics, TransactionRecord } from "./types";
 
 export default function App() {
-  const [activePage, setActivePage] = useState<NavKey>("overview");
+  const { activePage, inspectedTxId, navigate, openTransaction, closeTransaction } = useHashRoute();
+
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [analytics, setAnalytics] = useState<OverviewAnalytics | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [recentHighRisk, setRecentHighRisk] = useState<TransactionRecord[]>([]);
   const [openAlerts, setOpenAlerts] = useState<AlertRecord[]>([]);
+  const [globalLoading, setGlobalLoading] = useState(true);
+  const [globalError, setGlobalError] = useState<string | null>(null);
 
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [modalOpen, setModalOpen] = useState(false);
-  const [inspectedTxId, setInspectedTxId] = useState<string | null>(null);
 
   const loadGlobal = useCallback(async () => {
+    setGlobalLoading(true);
+    setGlobalError(null);
     try {
       const [h, ov, accts, highTx, alerts] = await Promise.all([
         api.health(),
@@ -40,7 +45,11 @@ export default function App() {
       setRecentHighRisk(highTx.items);
       setOpenAlerts(alerts.alerts);
     } catch (err) {
-      console.error("[MoneyShield UI] Failed to refresh dashboard data:", err);
+      setGlobalError(
+        err instanceof Error ? err.message : "Unable to reach the MoneyShield backend API."
+      );
+    } finally {
+      setGlobalLoading(false);
     }
   }, []);
 
@@ -53,8 +62,10 @@ export default function App() {
   return (
     <Layout
       activePage={activePage}
-      onNavigate={setActivePage}
+      onNavigate={navigate}
       onNewTransaction={() => setModalOpen(true)}
+      onRefresh={triggerRefresh}
+      refreshing={globalLoading}
       health={health}
       openAlertCount={analytics?.kpis.openAlerts ?? openAlerts.length}
     >
