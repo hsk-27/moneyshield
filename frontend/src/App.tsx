@@ -89,7 +89,7 @@ export default function App() {
       {activePage === "alerts" ? (
         <AlertsPage
           refreshSignal={refreshSignal}
-          onInspectTransaction={(id) => setInspectedTxId(id)}
+          onInspectTransaction={openTransaction}
           onAlertsChanged={triggerRefresh}
         />
       ) : null}
